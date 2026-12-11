@@ -100,7 +100,7 @@ The library provides a comprehensive set of geometric modeling tools, numerical 
       - Change of basis (to/from monomial, to/from scaled bernstein)
       - Exact composition
       - Gauss-maps
-      - Implicitization (ruled surfaces only)
+      - Implicitization of ruled surfaces and certified signed evaluation of rational Bézier patches
     - Construction
       - base primitives (circle,arc,sphere,cylinder,torus,...)
       - ruled
@@ -311,6 +311,23 @@ When these methods are implemented, all other methods will be generated automati
 An example of applying the standard algorithm for finding the intersection curve between two implicits to an implicit cylinder and a custom implicit based on a point cloud:
 
 ![](notes/images/cloud-intersection41.gif)
+
+For a rational tensor-product Bézier patch, preprocess a homogeneous control
+net once and reuse the signed evaluator for spatial queries.
+
+```python
+import numpy as np
+from mmcore.implicit.bezier import build_implicit
+
+net = np.array([[[0., 0., 0., 1.], [0., 1., 0., 1.]],
+                [[1., 0., 0., 1.], [1., 1., 0., 1.]]])
+model = build_implicit(net, 1e-6)
+values = model([[0.5, 0.5, -0.1], [0.5, 0.5, 0.1]])
+```
+
+The four channels are `(w*x, w*y, w*z, w)`, with positive weights. See the
+[Bézier evaluator guide](docs/bezier_implicit.md) for the geometric certificate,
+validity mask, diagnostics, and benchmarks.
 
 ### 6. CAD Algorithms for Implicits
 Closest point, intersections, and others algorithms are also available for implicits in both 2d and 3d cases. Intersection algorithms in 3D are particularly interesting because they show good accuracy and performance, in some cases surpassing commercial packages. 

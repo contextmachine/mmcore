@@ -1,0 +1,552 @@
+{
+  "environment": {
+    "platform": "macOS-26.6.1-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M4 Max",
+    "logical_cpus": 16,
+    "python": "3.14.6",
+    "numpy": "2.5.0",
+    "scipy": "1.18.0",
+    "numpy_blas": "accelerate unknown",
+    "scipy_blas": "Accelerate unknown",
+    "thread_environment": {
+      "VECLIB_MAXIMUM_THREADS": "1"
+    }
+  },
+  "settings": {
+    "fixture": null,
+    "build_repeats": 3,
+    "scalar_queries": 2048,
+    "batch_size": 4096,
+    "query_repeats": 5
+  },
+  "results": [
+    {
+      "fixture": "plane",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 1e-08,
+      "build_seconds_median": 0.0018190419068560004,
+      "build_peak_traced_bytes": 276478,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114507776,
+        "process_peak_after_build_bytes": 114507776,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 1,
+      "coefficients": 3,
+      "regions": 1,
+      "error_bound": 1.1697678581258738e-14,
+      "normal_segment_radius": 9.999999999999997e-09,
+      "box_slope_lower_bound": 1.7457431218879327,
+      "cached_bytes": 112,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.007601457997225225,
+          "points_per_second": 269421.99782562576,
+          "peak_traced_bytes": 1605
+        },
+        "batch_evaluate": {
+          "seconds": 5.266699008643627e-05,
+          "points_per_second": 77771674.31208251,
+          "peak_traced_bytes": 197296
+        },
+        "batch_gradient": {
+          "seconds": 5.666597280651331e-05,
+          "points_per_second": 72283238.01985796,
+          "peak_traced_bytes": 264112
+        },
+        "batch_validity_mask": {
+          "seconds": 6.700004450976849e-05,
+          "points_per_second": 61134287.74517919,
+          "peak_traced_bytes": 197296
+        }
+      }
+    },
+    {
+      "fixture": "ruled",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 1e-08,
+      "build_seconds_median": 0.002666541957296431,
+      "build_peak_traced_bytes": 547340,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114851840,
+        "process_peak_after_build_bytes": 114851840,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 2,
+      "coefficients": 10,
+      "regions": 1,
+      "error_bound": 8.001033624711746e-14,
+      "normal_segment_radius": 9.999999999999997e-09,
+      "box_slope_lower_bound": 0.7621258778742439,
+      "cached_bytes": 256,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.010906417039223015,
+          "points_per_second": 187779.35894388848,
+          "peak_traced_bytes": 2185
+        },
+        "batch_evaluate": {
+          "seconds": 8.312507998198271e-05,
+          "points_per_second": 49275140.557913505,
+          "peak_traced_bytes": 362312
+        },
+        "batch_gradient": {
+          "seconds": 7.099995855242014e-05,
+          "points_per_second": 57690174.522790365,
+          "peak_traced_bytes": 362312
+        },
+        "batch_validity_mask": {
+          "seconds": 6.754195783287287e-05,
+          "points_per_second": 60643785.454594344,
+          "peak_traced_bytes": 197296
+        }
+      }
+    },
+    {
+      "fixture": "paraboloid",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 1e-08,
+      "build_seconds_median": 0.007226792047731578,
+      "build_peak_traced_bytes": 548630,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114556928,
+        "process_peak_after_build_bytes": 114556928,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 2,
+      "coefficients": 10,
+      "regions": 36,
+      "error_bound": 1.0785342233601516e-13,
+      "normal_segment_radius": 9.999999999999997e-09,
+      "box_slope_lower_bound": 0.3370208594363887,
+      "cached_bytes": 1936,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.010850207996554673,
+          "points_per_second": 188752.1419543582,
+          "peak_traced_bytes": 2185
+        },
+        "batch_evaluate": {
+          "seconds": 8.100003469735384e-05,
+          "points_per_second": 50567879.573189996,
+          "peak_traced_bytes": 362312
+        },
+        "batch_gradient": {
+          "seconds": 7.179100066423416e-05,
+          "points_per_second": 57054504.91151326,
+          "peak_traced_bytes": 362312
+        },
+        "batch_validity_mask": {
+          "seconds": 0.0006375000812113285,
+          "points_per_second": 6425097.220720501,
+          "peak_traced_bytes": 758680
+        }
+      }
+    },
+    {
+      "fixture": "cylinder",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 1e-08,
+      "build_seconds_median": 0.005286958999931812,
+      "build_peak_traced_bytes": 547576,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 115490816,
+        "process_peak_after_build_bytes": 115490816,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 2,
+      "coefficients": 10,
+      "regions": 20,
+      "error_bound": 1.7283122311354646e-14,
+      "normal_segment_radius": 9.999999999999997e-09,
+      "box_slope_lower_bound": 0.6106395788018676,
+      "cached_bytes": 1168,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.010850332910194993,
+          "points_per_second": 188749.96895954182,
+          "peak_traced_bytes": 2185
+        },
+        "batch_evaluate": {
+          "seconds": 8.091691415756941e-05,
+          "points_per_second": 50619824.57739137,
+          "peak_traced_bytes": 362312
+        },
+        "batch_gradient": {
+          "seconds": 7.104198448359966e-05,
+          "points_per_second": 57656047.05124163,
+          "peak_traced_bytes": 362312
+        },
+        "batch_validity_mask": {
+          "seconds": 0.00046666606795042753,
+          "points_per_second": 8777154.11791008,
+          "peak_traced_bytes": 693064
+        }
+      }
+    },
+    {
+      "fixture": "sphere",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 1e-08,
+      "build_seconds_median": 0.009723625029437244,
+      "build_peak_traced_bytes": 1193186,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114622464,
+        "process_peak_after_build_bytes": 114638848,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 2,
+      "coefficients": 10,
+      "regions": 80,
+      "error_bound": 1.377276978478363e-12,
+      "normal_segment_radius": 9.999999999999997e-09,
+      "box_slope_lower_bound": 0.42339876943909116,
+      "cached_bytes": 4048,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.011021625017747283,
+          "points_per_second": 185816.51949710335,
+          "peak_traced_bytes": 2185
+        },
+        "batch_evaluate": {
+          "seconds": 8.062506094574928e-05,
+          "points_per_second": 50803062.37233238,
+          "peak_traced_bytes": 362312
+        },
+        "batch_gradient": {
+          "seconds": 7.095793262124062e-05,
+          "points_per_second": 57724342.419383,
+          "peak_traced_bytes": 362312
+        },
+        "batch_validity_mask": {
+          "seconds": 0.0012029999634250998,
+          "points_per_second": 3404821.3836500435,
+          "peak_traced_bytes": 758744
+        }
+      }
+    },
+    {
+      "fixture": "perturbed_sphere",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 5e-06,
+      "build_seconds_median": 0.18500641698483378,
+      "build_peak_traced_bytes": 9283548,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114622464,
+        "process_peak_after_build_bytes": 125190144,
+        "built_model": true
+      },
+      "seed": 9473,
+      "homogeneous_control_net": [
+        [
+          [
+            -1.1835740330087707,
+            -2.8162555074267317,
+            -1.6146576869486335,
+            3.453125
+          ],
+          [
+            -1.2817794335533297,
+            -3.051707869090737,
+            -0.5543585602193812,
+            3.182291666666667
+          ],
+          [
+            -1.2761911540889743,
+            -3.0743521221944445,
+            0.5412058600108526,
+            3.182291666666667
+          ],
+          [
+            -1.1756434749498292,
+            -2.8172466962064933,
+            1.6279347552497543,
+            3.453125
+          ]
+        ],
+        [
+          [
+            1.6412920921491618,
+            -0.9378788011700846,
+            -0.12586090297215552,
+            0.2656249999999998
+          ],
+          [
+            1.7872638213819698,
+            -1.021776254033186,
+            -0.041615861109890115,
+            0.24479166666666652
+          ],
+          [
+            1.786514353309874,
+            -1.0202605344403095,
+            0.04247259991895518,
+            0.24479166666666652
+          ],
+          [
+            1.6396510525690986,
+            -0.93760627639764,
+            0.12501441800702998,
+            0.2656249999999998
+          ]
+        ],
+        [
+          [
+            1.6408884184259513,
+            0.937003132183928,
+            -0.12580252826552807,
+            0.2656250000000001
+          ],
+          [
+            1.7862362121626956,
+            1.0212507687684473,
+            -0.041479271674640675,
+            0.24479166666666685
+          ],
+          [
+            1.78585674304103,
+            1.0199466394989622,
+            0.041059789967472414,
+            0.24479166666666685
+          ],
+          [
+            1.6403514194528728,
+            0.9369898313659663,
+            0.12498244414465738,
+            0.2656250000000001
+          ]
+        ],
+        [
+          [
+            -1.1602163725608154,
+            2.8084174904432015,
+            -1.612268344601986,
+            3.453125
+          ],
+          [
+            -1.2825168740166175,
+            3.0548771896085363,
+            -0.5466145024034776,
+            3.182291666666667
+          ],
+          [
+            -1.2659771189761124,
+            3.0639455062237944,
+            0.5478296036932624,
+            3.182291666666667
+          ],
+          [
+            -1.1672259147480248,
+            2.8058067289830695,
+            1.636133198689429,
+            3.453125
+          ]
+        ]
+      ],
+      "method": "normal-constrained polynomial fit with offset samples",
+      "degree": 6,
+      "coefficients": 84,
+      "regions": 979,
+      "error_bound": 2.712574277151669e-06,
+      "normal_segment_radius": 4.999999999999999e-06,
+      "box_slope_lower_bound": 0.4023105759274021,
+      "cached_bytes": 64012,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.017796500003896654,
+          "points_per_second": 115078.80760551669,
+          "peak_traced_bytes": 6387
+        },
+        "batch_evaluate": {
+          "seconds": 0.00041429197881370783,
+          "points_per_second": 9886747.051508384,
+          "peak_traced_bytes": 4853283
+        },
+        "batch_gradient": {
+          "seconds": 0.0003001249860972166,
+          "points_per_second": 13647647.446031773,
+          "peak_traced_bytes": 4461219
+        },
+        "batch_validity_mask": {
+          "seconds": 0.0015239580534398556,
+          "points_per_second": 2687738.01926803,
+          "peak_traced_bytes": 1870597
+        }
+      }
+    },
+    {
+      "fixture": "buse_chen",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 5e-06,
+      "build_seconds_median": 0.005630083032883704,
+      "build_peak_traced_bytes": 989340,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114982912,
+        "process_peak_after_build_bytes": 114982912,
+        "built_model": true
+      },
+      "method": "polynomial nullspace candidate",
+      "degree": 3,
+      "coefficients": 20,
+      "regions": 4,
+      "error_bound": 1.089418742374141e-07,
+      "normal_segment_radius": 4.999999999999999e-06,
+      "box_slope_lower_bound": 11.14975060139333,
+      "cached_bytes": 1344,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.017800458939746022,
+          "points_per_second": 115053.21334311737,
+          "peak_traced_bytes": 5291
+        },
+        "batch_evaluate": {
+          "seconds": 0.00016891700215637684,
+          "points_per_second": 24248595.15448943,
+          "peak_traced_bytes": 1839779
+        },
+        "batch_gradient": {
+          "seconds": 0.0001557499635964632,
+          "points_per_second": 26298561.523984924,
+          "peak_traced_bytes": 1151651
+        },
+        "batch_validity_mask": {
+          "seconds": 0.00033362500835210085,
+          "points_per_second": 12277257.092421463,
+          "peak_traced_bytes": 333688
+        }
+      }
+    },
+    {
+      "fixture": "warped_bicubic_2019",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 5e-06,
+      "build_seconds_median": 0.23382066702470183,
+      "build_peak_traced_bytes": 11251880,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114835456,
+        "process_peak_after_build_bytes": 128286720,
+        "built_model": true
+      },
+      "method": "normal-constrained polynomial fit with offset samples",
+      "degree": 7,
+      "coefficients": 120,
+      "regions": 734,
+      "error_bound": 1.6272496644889917e-06,
+      "normal_segment_radius": 4.999999999999999e-06,
+      "box_slope_lower_bound": 0.4966701430888699,
+      "cached_bytes": 54016,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.018324874923564494,
+          "points_per_second": 111760.6536766271,
+          "peak_traced_bytes": 6987
+        },
+        "batch_evaluate": {
+          "seconds": 0.0005051660118624568,
+          "points_per_second": 8108225.620521816,
+          "peak_traced_bytes": 6270926
+        },
+        "batch_gradient": {
+          "seconds": 0.0004082079976797104,
+          "points_per_second": 10034100.319645913,
+          "peak_traced_bytes": 4918819
+        },
+        "batch_validity_mask": {
+          "seconds": 0.0018434579251334071,
+          "points_per_second": 2221911.3027510955,
+          "peak_traced_bytes": 2137628
+        }
+      }
+    },
+    {
+      "fixture": "warped_bicubic_2027",
+      "status": "success",
+      "expected_status": "success",
+      "abs_tol": 5e-06,
+      "build_seconds_median": 0.13047512504272163,
+      "build_peak_traced_bytes": 12089886,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114933760,
+        "process_peak_after_build_bytes": 143032320,
+        "built_model": true
+      },
+      "method": "normal-constrained polynomial fit with offset samples",
+      "degree": 8,
+      "coefficients": 165,
+      "regions": 215,
+      "error_bound": 3.13428563463648e-06,
+      "normal_segment_radius": 4.999999999999999e-06,
+      "box_slope_lower_bound": 0.7016249429266503,
+      "cached_bytes": 21392,
+      "queries": {
+        "scalar_evaluate": {
+          "seconds": 0.019729458028450608,
+          "points_per_second": 103804.16922992554,
+          "peak_traced_bytes": 7731
+        },
+        "batch_evaluate": {
+          "seconds": 0.0008216659771278501,
+          "points_per_second": 4984994.041395812,
+          "peak_traced_bytes": 6767630
+        },
+        "batch_gradient": {
+          "seconds": 0.0005360839422792196,
+          "points_per_second": 7640594.460982,
+          "peak_traced_bytes": 6336462
+        },
+        "batch_validity_mask": {
+          "seconds": 0.002670624991878867,
+          "points_per_second": 1533723.3840226806,
+          "peak_traced_bytes": 757080
+        }
+      }
+    },
+    {
+      "fixture": "zero_weight",
+      "status": "failure",
+      "expected_status": "failure",
+      "abs_tol": 1e-05,
+      "build_seconds_median": 6.207963451743126e-06,
+      "build_peak_traced_bytes": 1404,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 114851840,
+        "process_peak_after_build_bytes": 114851840,
+        "built_model": false
+      },
+      "diagnostic": {
+        "type": "ValueError",
+        "reason": "homogeneous control points must have strictly positive weights"
+      }
+    },
+    {
+      "fixture": "folded",
+      "status": "failure",
+      "expected_status": "failure",
+      "abs_tol": 1e-05,
+      "build_seconds_median": 0.2197915829019621,
+      "build_peak_traced_bytes": 36043698,
+      "build_isolated_rss": {
+        "process_peak_before_build_bytes": 115163136,
+        "process_peak_after_build_bytes": 208125952,
+        "built_model": false
+      },
+      "diagnostic": {
+        "type": "ImplicitizationError",
+        "reason": "could not certify a signed evaluator over the full patch through degree 12: no candidate passed sampled residual and orientation screening"
+      }
+    }
+  ]
+}
