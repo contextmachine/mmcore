@@ -1300,6 +1300,8 @@ def _find_csx_boundary_zeros(
                 # v is fixed, s_val is u-parameter
                 bz = BoundaryZero(axis=csx_axis, side=surf_side,
                                   param=t_val, param2=s_val)
+            if iso.get('certification') == 'tolerance':
+                bz._ccx_minimum = True
             if (iso.get('parameter_root_certification') in
                     ('exact_linear_elimination', 'exact_curve_line_sturm')
                     and 'parameter_root_box' in iso):
@@ -2632,6 +2634,13 @@ def _bez_csx_pp(
                 # an isolated contact alone does not imply an overlap.
                 residual = (eval_curve(C, t_r, rational=rational)
                             - eval_surface(S, u_r, v_r, rational=rational))
+                if getattr(bz, '_ccx_minimum', False):
+                    original = (eval_curve(C, t_bz, rational=rational)
+                                - eval_surface(S, u_bz, v_bz, rational=rational))
+                    if (not np.all(np.isfinite(residual))
+                            or np.linalg.norm(original) <= np.linalg.norm(residual)):
+                        t_r, u_r, v_r = t_bz, u_bz, v_bz
+                        residual = original
                 root_ok = bool(
                     np.all(np.isfinite([t_r, u_r, v_r]))
                     and all(0. <= p <= 1. for p in (t_r, u_r, v_r))

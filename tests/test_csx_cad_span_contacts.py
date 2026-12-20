@@ -252,3 +252,24 @@ def test_rounded_spherical_boundary_spans_cover_the_independent_common_rim(owner
         a = eval_curve(curve, point['t'], rational=True)
         b = eval_surface(sources[1-owner], point['u'], point['v'], rational=True)
         assert np.linalg.norm(a-b) <= 1e-3
+
+
+def test_failed_boundary_polish_keeps_the_closer_edge_contact(monkeypatch):
+    surface = np.array([[[u, v, 0.] for v in (0., 1.)] for u in (0., 1.)])
+    curve = np.array([[.125, -.0005, 0.], [.375, -.0005, 0.], [.625, -32.0005, 0.]])
+    polish = csx._polish_csx_boundary_root
+
+    def stalled(c, s, face, t, u, v, *args, **kwargs):
+        if face.axis == 2 and face.side == 0:
+            t, u = .003, .1265
+            delta = eval_curve(c, t, False) - eval_surface(s, u, v, False)
+            assert .0005 < np.linalg.norm(delta) < .001
+            return t, u, v, delta, False
+        return polish(c, s, face, t, u, v, *args, **kwargs)
+
+    monkeypatch.setattr(csx, '_polish_csx_boundary_root', stalled)
+    result = csx.bez_csx(curve, surface, atol=.001, rational=False, max_depth=40)
+    assert result['boundary_topology_complete'] and not result['overlaps'], result
+    point, = result['isolated']
+    assert (point['t'], point['u'], point['v']) == pytest.approx((0., .125, 0.))
+    assert point['d_min'] == pytest.approx(.0005)
