@@ -1137,3 +1137,6 @@ def dehomogenize_chain(Hvals):
         out.append(num / (W0 * W0 * W0))
 
     return out
+
+
+include "_bezier_correct.pxi"

@@ -10,6 +10,7 @@ from mmcore.numeric.aabb import aabb_offset
 from mmcore.numeric._aabb import aabb_intersect, aabb
 from mmcore.numeric._work_budget import DownCounter
 from mmcore.numeric.intersection.csx._hybrid import CSXContext
+from mmcore.numeric._bern_homog import correct_bezier
 from mmcore.numeric.bern import (
     de_casteljau_split_nd, bernstein_boundary_nd,
     bernstein_partial_derivative_coeffs,
@@ -1071,10 +1072,35 @@ def _boundary_zero_from_tuv_like(bz: BoundaryZero, t, u, v) -> BoundaryZero:
 # CSX boundary analysis: find zeros on the 6 faces of [0,1]^3
 # ---------------------------------------------------------------------------
 
+def _edge_intersections(curve, edge, atol, rational, max_cells, max_results,
+                        tolerance_tier, context):
+    reuse = tolerance_tier and context is not None and context.cache_size
+    if reuse:
+        key = (curve.shape, edge.shape, rational, atol, curve.tobytes(), edge.tobytes())
+        cached = context.edge_contacts.get(key)
+        if cached is not None:
+            cap, result = cached
+            if cap <= max_results and result['cells_processed'] < max_cells:
+                context.edge_contacts.move_to_end(key)
+                context.counters['edge_reuse'] += 1
+                return result
+    result = bez_ccx_v4(
+        curve, edge, atol=atol, rational=rational, max_cells=max_cells,
+        max_results=max_results, tolerance_tier=tolerance_tier)
+    if (reuse and not result.get('budget_exhausted', False)
+            and result.get('boundary_topology_complete')
+            and result.get('unresolved_obligations_complete')):
+        context.edge_contacts[key] = (max_results, result)
+        context.edge_contacts.move_to_end(key)
+        if len(context.edge_contacts) > context.cache_size:
+            context.edge_contacts.popitem(last=False)
+    return result
+
+
 def _find_csx_boundary_zeros(
     F_3d, C, S, atol, ptol_t, ptol_u, ptol_v, rational,
     *, max_cells=50_000, max_results=4_096, diagnostics=None,
-    tolerance_tier=False,
+    tolerance_tier=False, context=None,
 ):
     """Find precise intersection points on the boundary faces of the CSX domain.
 
@@ -1157,35 +1183,9 @@ def _find_csx_boundary_zeros(
         # Also check if the 2D face has a minimum near zero in its interior
         # (not just on its edges). Use Newton on the point-on-surface problem.
         pt = eval_curve(C, float(t_side), rational=rational)
-        # Simple Newton: project point onto surface
-        from mmcore.numeric._bezier_common import eval_surface_d1
-        u_s, v_s = 0.5, 0.5  # seed from center
-        for _it in range(20):
-            s_pt, s_du, s_dv = eval_surface_d1(S, u_s, v_s, rational=rational)
-            G = s_pt - pt
-            g2 = float(np.dot(G, G))
-            if g2 < atol * atol:
-                break
-            J = np.column_stack([s_du, s_dv])
-            JTJ = J.T @ J + 1e-12 * np.eye(2)
-            JTG = J.T @ G
-            try:
-                delta = -np.linalg.solve(JTJ, JTG)
-            except np.linalg.LinAlgError:
-                break
-            step = 1.0
-            for _ls in range(8):
-                un = max(0.0, min(1.0, u_s + step * delta[0]))
-                vn = max(0.0, min(1.0, v_s + step * delta[1]))
-                Gn = eval_surface(S, un, vn, rational=rational) - pt
-                if float(np.dot(Gn, Gn)) <= g2:
-                    u_s, v_s = un, vn
-                    break
-                step *= 0.5
-            else:
-                break
-        G_final = eval_surface(S, u_s, v_s, rational=rational) - pt
-        if not exhausted and float(np.linalg.norm(G_final)) < atol:
+        u_s, v_s, distance = _project_point_on_surface(
+            pt, S, .5, .5, atol, rational, stop=atol)
+        if not exhausted and distance < atol:
             # Found a point-on-surface intersection — add as BoundaryZero
             bz = BoundaryZero(axis=0, side=t_side, param=u_s, param2=v_s)
             # Check not duplicate
@@ -1234,12 +1234,9 @@ def _find_csx_boundary_zeros(
         # Keep the nested solver on the caller's contract. CAD-tolerance
         # CSX must not stop on an optional exact-root existence obligation;
         # its candidates still pass the boundary polishing below.
-        ccx_result = bez_ccx_v4(
-            C, iso_curve, atol=atol, rational=rational,
-            max_cells=cells.remaining,
-            max_results=max(0, max_results - len(zeros)),
-            tolerance_tier=tolerance_tier,
-        )
+        ccx_result = _edge_intersections(
+            C, iso_curve, atol, rational, cells.remaining,
+            max(0, max_results - len(zeros)), tolerance_tier, context)
         ccx_cells = int(ccx_result.get("cells_processed", 0))
         ccx_cells = min(ccx_cells, cells.remaining)
         cells.spend(ccx_cells)
@@ -1343,15 +1340,21 @@ def _find_csx_boundary_zeros(
     return zeros, exhausted or structural_incomplete, cells.processed
 
 
-def _project_point_on_surface(pt, S, u_seed, v_seed, atol, rational, max_it=20):
+def _project_point_on_surface(pt, S, u_seed, v_seed, atol, rational, max_it=20, *, stop=1e-10):
     """Project a 3D point onto a Bezier surface. Returns (u, v, dist)."""
-    from mmcore.numeric._bezier_common import eval_surface_d1
+    S = _to_homog_surface(S, rational)
+    rational = True
+    projected = correct_bezier(
+        None, None, S, np.ascontiguousarray(pt, dtype=float),
+        (u_seed, v_seed), None, stop, 0., max_it, 1e-12)
+    if projected is not None:
+        return projected
     u, v = float(u_seed), float(v_seed)
     for _ in range(max_it):
         s_pt, s_du, s_dv = eval_surface_d1(S, u, v, rational=rational)
         G = s_pt - pt
         g2 = float(np.dot(G, G))
-        if g2 < 1e-20:
+        if g2 < stop * stop:
             break
         J = np.column_stack([s_du, s_dv])
         A = J.T @ J + 1e-12 * np.eye(2)
@@ -1658,7 +1661,7 @@ def _phase2_isolated_search(
     discovery of multiple intersections.
     """
     from mmcore.numeric.intersection._sq_dist_classify import (
-        _check_min_of_net, _check_lipschitz, _weight_max_product,
+        _check_min_of_net, _weight_max_product,
     )
 
     _, Pw = extract_weights(C_sub, rational=rational)
@@ -1820,10 +1823,6 @@ def _phase2_isolated_search(
                 break
             _near_known = ownership
         if _near_known:
-            continue
-
-        # Lipschitz prune
-        if not exact_topology and _check_lipschitz(F_cell, atol, w_sc):
             continue
 
         # Derivative sign check: if any partial derivative has all
@@ -2063,7 +2062,7 @@ def _phase2_isolated_search(
             # outside attractor says NOTHING about other roots inside the
             # cell (regression: bez_ssx case 10 lost the branch segment
             # s in [0.57, 0.75] to this prune). Fall through to
-            # subdivision; the strict-positivity / min-of-net / Lipschitz /
+            # subdivision; the strict-positivity / min-of-net /
             # derivative-sign prunes terminate root-free sub-cells.
         # not residual_ok: Newton stalled or exhausted its iterations. A
         # single failed trajectory is likewise not evidence that the cell
@@ -2348,7 +2347,7 @@ def bez_csx(
         C, S, atol=atol, rational=rational, max_depth=max_depth, max_cells=cells.remaining,
         max_results=cap, tolerance_tier=tolerance_tier, source_residual=source_residual,
         source_exact_root=source_exact_root, source_exact_root_work=source_exact_root_work,
-        relative_split=cells.processed > 0,
+        relative_split=cells.processed > 0, context=context,
     )
     result["cells_processed"] += cells.processed
     return context.finish(result)
@@ -2357,7 +2356,7 @@ def bez_csx(
 def _bez_csx_pp(
     C, S, atol=1e-3, rational=True, max_depth=None, max_cells=100_000, max_results=4_096,
     tolerance_tier=True, source_residual=None, source_exact_root=None, source_exact_root_work=0,
-    *, relative_split=False,
+    *, relative_split=False, context=None,
 ):
     C = np.asarray(C, dtype=np.float64)
     S = np.asarray(S, dtype=np.float64)
@@ -2549,7 +2548,7 @@ def _bez_csx_pp(
         F, C, S, atol, ptol_t, ptol_u, ptol_v, rational,
         max_cells=cells.remaining, max_results=boundary_result_cap,
         diagnostics=boundary_diagnostics,
-        tolerance_tier=tolerance_tier,
+        tolerance_tier=tolerance_tier, context=context,
     )
     cells.spend(boundary_cells)
     if boundary_exhausted:

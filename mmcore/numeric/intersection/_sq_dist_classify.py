@@ -69,33 +69,6 @@ def _check_min_of_net(F: NDArray, atol: float, w_scale: float) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Check 2: Lipschitz tightening
-# ---------------------------------------------------------------------------
-
-def _check_lipschitz(F: NDArray, atol: float, w_scale: float) -> bool:
-    """Return True if Lipschitz bound proves NO_INTERSECTION."""
-    ndim = F.ndim
-    if ndim < 1:
-        return False
-
-    # Evaluate F at midpoint
-    Fv = _add_value_dim(F)
-    mid_params = tuple(0.5 for _ in range(ndim))
-    f_mid = float(bernstein_eval_nd(Fv, mid_params).squeeze())
-
-    # Compute sup-norms of partial derivative nets
-    lip_sum = 0.0
-    for ax in range(ndim):
-        dF = bernstein_partial_derivative_coeffs(Fv, axis=ax)
-        dF_scalar = _squeeze_value_dim(dF)
-        lip_sum += float(np.max(np.abs(dF_scalar)))
-
-    lower = f_mid - 0.5 * lip_sum
-    lb = lower / (w_scale ** 2)
-    return lb > atol * atol
-
-
-# ---------------------------------------------------------------------------
 # Check 3: Boundary zero analysis
 # ---------------------------------------------------------------------------
 
@@ -470,13 +443,6 @@ def classify_sq_dist_net(
         return Classification(
             kind=NO_INTERSECTION,
             notes="min-of-net positive (weight-corrected)",
-        )
-
-    # Check 2: Lipschitz tightening
-    if _check_lipschitz(F, atol, w_scale):
-        return Classification(
-            kind=NO_INTERSECTION,
-            notes="Lipschitz lower bound positive",
         )
 
     # Check 3: Boundary zero analysis (cheap face-level)

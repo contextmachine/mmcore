@@ -101,6 +101,7 @@ cython_extensions = [
     Extension(
         "mmcore.numeric._bern_homog",
         ["mmcore/numeric/_bern_homog.pyx"],
+        depends=["mmcore/numeric/_bezier_correct.pxi"],
         extra_compile_args=compile_args,
         extra_link_args=link_args,
         include_dirs=include_dirs,

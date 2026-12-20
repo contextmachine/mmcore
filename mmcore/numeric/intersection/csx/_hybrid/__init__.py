@@ -78,6 +78,7 @@ class CSXContext:
         self.cache_size = max(0, int(cache_size))
         self.probe_limit = max(0, int(probe_limit))
         self.targets = OrderedDict()
+        self.edge_contacts = OrderedDict()
         self.counters = Counter()
         self.last = {}
 

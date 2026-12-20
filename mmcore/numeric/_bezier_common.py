@@ -21,6 +21,7 @@ import numpy as np
 # Cython back-end (already compiled in the build)
 # ---------------------------------------------------------------------------
 from mmcore.numeric._bern_homog import (
+    correct_bezier,
     eval_bezier_homogeneous_curve_inplace,
     eval_bezier_curve_homog_with_derivs,
     project_curve_homog_to_cartesian,
@@ -234,6 +235,11 @@ def newton_ccx(
         parametric tolerances to decide if Newton has converged
         in the parameter-space sense.
     """
+    if rational:
+        result = correct_bezier(_c2d(C1), _c2d(C2), None, None, (u0, v0), None,
+                                tol, step_tol, max_it, lm_damp)
+        if result is not None:
+            return result
     u, v = float(u0), float(v0)
     last_du, last_dv = 1.0, 1.0  # initial large step
 
@@ -312,6 +318,11 @@ def newton_csx(
     last_step : tuple[float, float, float]
         Last accepted (dt, du, dv) step.
     """
+    if rational:
+        result = correct_bezier(_c2d(C), None, _c3d(S), None, (t0, u0, v0), bounds,
+                                tol, step_tol, max_it, lm_damp)
+        if result is not None:
+            return result
     if bounds is not None:
         t_lo, t_hi, u_lo, u_hi, v_lo, v_hi = bounds
     else:

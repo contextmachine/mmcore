@@ -25,6 +25,7 @@ from mmcore.numeric.intersection._root_box_certificate import (
 )
 from mmcore.numeric.bern import de_casteljau_split_nd, bernstein_partial_derivative_coeffs
 from mmcore.numeric.bern_sq_dist import curve_curve_squared_net_homog
+from mmcore.numeric._bern_homog import closest_grid_parameter
 from mmcore.numeric._bezier_common import (
     extract_weights, eval_curve, eval_curve_d1, newton_ccx, _to_homog_curve,
     bernstein_product_1d, subdivide_curve, subdivide_sq_dist_net,
@@ -219,46 +220,28 @@ def _ccx_exactness_context(C1, C2, rational):
     # zero-scale axis as "must be exactly zero" needs it, because after a
     # centering the exact zero is only ever reached when the sources were
     # themselves exactly zero on that axis (`_reported_residual_ok`).
-    return H1, H2, component_scale, centering_noise
+    absent = component_scale == 0.
+    divisor = np.where(absent, 1., component_scale)
+    with np.errstate(over='ignore', invalid='ignore'):
+        scaled_noise = centering_noise / divisor
+        scaled_noise = np.where(np.isfinite(scaled_noise), scaled_noise, 0.)
+        local = []
+        for net in (H1, H2):
+            scaled = net / float(np.max(np.abs(net)))
+            scaled[:, :-1] /= divisor
+            local.append(scaled)
+    return H1, H2, component_scale, centering_noise, local, scaled_noise
 
 
-def _eval_curve_scaled_components(C, t, rational, component_scale):
-    """Evaluate Cartesian coordinates after normalizing each quiet axis.
-
-    macOS aliases ``longdouble`` to float64, so multiplying the smallest
-    subnormal by a Bernstein basis value can underflow even in the helper
-    above.  Dividing each numerator coordinate by its own nonzero control
-    scale *before* de Casteljau keeps that exactness information at O(1).
-    """
-    C = np.asarray(C, dtype=np.float64)
-    scales = np.asarray(component_scale, dtype=np.float64)
-    if rational:
-        common = float(np.max(np.abs(C)))
-        if not np.isfinite(common) or common <= 0.0:
-            return None
-        H = C / common
-        weights = H[:, -1]
-    else:
-        H = C
-        weights = None
-
-    def _eval_scalar(values):
-        work = np.asarray(values, dtype=np.float64).copy()
-        tt = float(t)
-        for _ in range(1, len(work)):
-            work = (1.0 - tt) * work[:-1] + tt * work[1:]
-        return float(work[0])
-
-    denominator = _eval_scalar(weights) if rational else 1.0
-    if not np.isfinite(denominator) or denominator == 0.0:
+def _eval_curve_scaled_components(scaled, t):
+    work = scaled
+    t = float(t)
+    while len(work) > 1:
+        work = (1. - t) * work[:-1] + t * work[1:]
+    denominator = work[0, -1]
+    if not np.isfinite(denominator) or denominator == 0.:
         return None
-    result = np.zeros(len(scales), dtype=np.float64)
-    for axis, scale in enumerate(scales):
-        if scale == 0.0:
-            continue
-        numerator = _eval_scalar(H[:, axis] / scale)
-        result[axis] = numerator / denominator
-    return result
+    return work[0, :-1] / denominator
 
 
 def _strict_residual_ok(C1, C2, u, v, rational, component_scale=None):
@@ -287,22 +270,10 @@ def _strict_residual_ok(C1, C2, u, v, rational, component_scale=None):
         component_scale = _ccx_exactness_context(C1, C2, rational)
     if component_scale is None:
         return False, p1, p2
-    C1_centered, C2_centered, scales = component_scale[:3]
-    scales = np.asarray(scales, dtype=np.float64)
-    centering_noise = np.asarray(component_scale[3], dtype=np.float64)
+    scales, centering_noise, local, scaled_noise = component_scale[2:]
     absent = scales == 0.0
-    # ABSENT MUST NOT MEAN IGNORED (review 2026-07-26).
-    # `_eval_curve_scaled_components` skips any axis whose scale is 0, so
-    # marking a noise-level axis absent used to drop it from this test
-    # entirely — and this is the module's ONLY membership gate.  Two
-    # segments in parallel planes x=X0 and x=X0+1e-8 were then certified as
-    # intersecting at X0=1e6.  Evaluate those axes UNSCALED instead, and
-    # bound them by the centering envelope they are absent WITH RESPECT TO.
-    eval_scales = np.where(absent, 1.0, scales)
-    p1_scaled = _eval_curve_scaled_components(
-        C1_centered, u, True, eval_scales)
-    p2_scaled = _eval_curve_scaled_components(
-        C2_centered, v, True, eval_scales)
+    p1_scaled = _eval_curve_scaled_components(local[0], u)
+    p2_scaled = _eval_curve_scaled_components(local[1], v)
     if (p1_scaled is None or p2_scaled is None
             or not np.all(np.isfinite(p1_scaled))
             or not np.all(np.isfinite(p2_scaled))):
@@ -323,10 +294,6 @@ def _strict_residual_ok(C1, C2, u, v, rational, component_scale=None):
     # 3020/3020 times at |T|=1e6 (5 of 6 at the model's own origin), which
     # is how a genuine exact overlap degraded to no overlap at all.
     # Absent axes are already bounded by the unscaled envelope above.
-    with np.errstate(divide="ignore", invalid="ignore"):
-        scaled_noise = np.where(absent, 0.0,
-                                centering_noise / np.where(absent, 1.0, scales))
-    scaled_noise = np.where(np.isfinite(scaled_noise), scaled_noise, 0.0)
     bound = np.where(absent, centering_noise, bound + scaled_noise)
     return bool(np.all(np.abs(p1_scaled - p2_scaled) <= bound)), p1, p2
 
@@ -564,6 +531,10 @@ def _invert_point_on_curve(C, pt, v0, rational, max_iter=40):
 
 def _project_point_on_curve(C, pt, rational, seed=None):
     """Coarse-scan (when unseeded) + Newton projection of *pt* onto ``C``."""
+    if seed is None:
+        C = _to_homog_curve(C, rational)
+        rational = True
+        seed = closest_grid_parameter(C, np.ascontiguousarray(pt, dtype=float), 16)
     if seed is None:
         ts = np.linspace(0.0, 1.0, 17)
         ds = [float(np.linalg.norm(
@@ -1484,7 +1455,7 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
     accept polished roots without an algebraic existence certificate.
     """
     from mmcore.numeric.intersection._sq_dist_classify import (
-        _check_min_of_net, _check_lipschitz, _weight_max_product,
+        _check_min_of_net, _weight_max_product,
     )
 
     isolated = list(known_points) if known_points else []
@@ -1634,7 +1605,7 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
 
         w_sc = _weight_max_product(pw, qw)
 
-        # min-of-net / Lipschitz prunes.  L62: with the tier armed, a
+        # min-of-net prune.  L62: with the tier armed, a
         # certified lower bound must clear atol² by the net measurement
         # envelope before the cell may be deleted — at gap == atol the true
         # minimum EQUALS the bar and subdivision roundoff on the restricted
@@ -1647,8 +1618,6 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
                 atol * atol + env_F / (w_sc ** 2)))
         if tol_pool is not None and zero_free:
             if _check_min_of_net(F_cell, atol_prune, w_sc):
-                continue
-            if _check_lipschitz(F_cell, atol_prune, w_sc):
                 continue
             if not constant_parameter:
                 if stationary is None:
@@ -2080,14 +2049,12 @@ def bez_ccx(
         certified_out = _original_ccx_residual_excludes_zero(C1, C2, rational)
         if tolerance_tier:
             from mmcore.numeric.intersection._sq_dist_classify import (
-                _check_min_of_net, _check_lipschitz,
+                _check_min_of_net,
             )
             w_top = float(np.max(np.abs(Pw))) * float(np.max(np.abs(Qw)))
             atol_slacked = float(np.sqrt(
                 atol * atol + env_F / (w_top ** 2)))
-            certified_out = (
-                _check_min_of_net(F, atol_slacked, w_top)
-                or _check_lipschitz(F, atol_slacked, w_top))
+            certified_out = _check_min_of_net(F, atol_slacked, w_top)
         if certified_out:
             return _result([], [])
 

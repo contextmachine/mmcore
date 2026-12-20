@@ -126,7 +126,6 @@ def test_phase2_max_depth_reports_unresolved_cell(monkeypatch):
     import mmcore.numeric.intersection.csx._bez_csx4 as csx_mod
 
     monkeypatch.setattr(classify, "_check_min_of_net", lambda *args: False)
-    monkeypatch.setattr(classify, "_check_lipschitz", lambda *args: False)
     monkeypatch.setattr(csx_mod, "_residual_excludes_zero", lambda *args: False)
     monkeypatch.setattr(
         csx_mod, "bernstein_partial_derivative_coeffs",
