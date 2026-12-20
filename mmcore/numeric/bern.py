@@ -439,6 +439,14 @@ def de_casteljau_split_nd(control_grid: np.ndarray, axis: int, t) -> tuple[np.nd
         cg = np.ascontiguousarray(control_grid, dtype=np.float64)
         return _c_split(cg, axis, float(t))
 
+    if (_USE_CYTHON_SPLIT and control_grid.ndim > 4 and np.ndim(t) == 0
+            and control_grid.dtype == np.float64 and 0 < control_grid.size <= np.iinfo(np.int32).max):
+        shape = control_grid.shape
+        grid = np.require(control_grid, requirements=['A', 'C', 'W'])
+        flat = grid.reshape(math.prod(shape[:axis]), shape[axis], -1, shape[-1])
+        left, right = _c_split(flat, 1, float(t))
+        return left.reshape(shape), right.reshape(shape)
+
     control_grid = np.asarray(control_grid,dtype=control_grid.dtype)
     dtype = control_grid.dtype
     # Move the chosen parametric axis to the front to simplify the recurrence

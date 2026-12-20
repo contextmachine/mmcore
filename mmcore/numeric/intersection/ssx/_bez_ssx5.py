@@ -23,7 +23,7 @@ from mmcore.numeric.intersection._sq_dist_classify import (
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx
 from mmcore.numeric.intersection.csx._hybrid import CSXContext
 from mmcore.numeric.intersection.ssx._ssx5_singular import polynomial_minors
-from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, regular_correct, regular_tangent
+from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, regular_correct, regular_tangent, regular_trial
 from mmcore.numeric._aabb import aabb, aabb_intersect
 
 from mmcore.numeric.intersection.ssx._ssx_substrate import (
@@ -1943,10 +1943,13 @@ def _ssx_correct(S1, S2, s, t, u, v, rational=True, max_iter=32, tol=1e-14):
             break
 
         # Clamp to [0,1]⁴
+        previous = (s, t, u, v)
         s = max(0.0, min(1.0, s + delta[0]))
         t = max(0.0, min(1.0, t + delta[1]))
         u = max(0.0, min(1.0, u + delta[2]))
         v = max(0.0, min(1.0, v + delta[3]))
+        if previous == (s, t, u, v):
+            break
 
     pt1f, du1f, dv1f = eval_surface_d1(S1, s, t, rational=rational)
     pt2f, du2f, dv2f = eval_surface_d1(S2, u, v, rational=rational)
@@ -3138,47 +3141,61 @@ def _march_to_boundary(
 
         # Interior corrector path (also handles the retargeted predictor
         # from a rejected exit chord above).
-        s, t, u, v, residual, sin_ang = _ssx_correct(
-            S1, S2, *predicted, rational=rational,
-        )
-
-        # Angle-aware acceptance: ||r|| < atol alone is misleading when the
-        # surfaces approach slowly (small sin_ang). The xyz distance from the
-        # true SSX curve is ≈ residual / sin_ang, so require residual to be
-        # tighter when surfaces are close to parallel. The floor (1e-3) caps
-        # how aggressive the tightening can get — without it, slowly
-        # converging segments would never accept any correction at all.
-        eff_atol = atol * max(sin_ang, 1e-3)
-
-        if residual > eff_atol:
-            # Stagnation escape: with the stuv step clamped at min_step,
-            # halving h changes nothing and iterations repeat bit-identically
-            # — stop burning the budget and return the partial trace.
+        trial = None
+        if rational and t3_prev is not None:
+            trial = regular_trial(S1, S2, current, predicted, xyz_pts[-1], tang_prev,
+                                  t3_prev, atol, sag_tol, 32, 1e-14, h > 2. * h_floor)
+        if trial is False:
             rejects += 1
             if rejects >= 25:
                 break
             h = max(h_floor, h * 0.5)
             continue
+        if trial is not None:
+            corrected, tang_new, pt1, t3_new, speed_new, chord, cos3 = trial
+        else:
+            s, t, u, v, residual, sin_ang = _ssx_correct(
+                S1, S2, *predicted, rational=rational,
+            )
 
-        corrected = np.array([s, t, u, v])
+            # Angle-aware acceptance: ||r|| < atol alone is misleading when the
+            # surfaces approach slowly (small sin_ang). The xyz distance from the
+            # true SSX curve is ≈ residual / sin_ang, so require residual to be
+            # tighter when surfaces are close to parallel. The floor (1e-3) caps
+            # how aggressive the tightening can get — without it, slowly
+            # converging segments would never accept any correction at all.
+            eff_atol = atol * max(sin_ang, 1e-3)
 
-        # New tangent
-        tang_new, pt1, _ = _ssx_tangent_4d(S1, S2, *corrected, rational=rational,
-                                            direction_hint=tang_prev)
-        if tang_new is None:
-            rejects += 1
-            if rejects >= 25:
-                break
-            h = max(h_floor, h * 0.5)
-            continue
+            if residual > eff_atol:
+                # Stagnation escape: with the stuv step clamped at min_step,
+                # halving h changes nothing and iterations repeat bit-identically
+                # — stop burning the budget and return the partial trace.
+                rejects += 1
+                if rejects >= 25:
+                    break
+                h = max(h_floor, h * 0.5)
+                continue
 
-        if np.dot(tang_new, tang_prev) < 0:
-            tang_new = -tang_new
+            corrected = np.array([s, t, u, v])
 
-        chord = float(np.linalg.norm(pt1 - xyz_pts[-1]))
-        t3_new, speed_new = _tangent_3d(S1, corrected, tang_new, rational=rational)
+            # New tangent
+            tang_new, pt1, _ = _ssx_tangent_4d(S1, S2, *corrected, rational=rational,
+                                                direction_hint=tang_prev)
+            if tang_new is None:
+                rejects += 1
+                if rejects >= 25:
+                    break
+                h = max(h_floor, h * 0.5)
+                continue
+
+            if np.dot(tang_new, tang_prev) < 0:
+                tang_new = -tang_new
+
+            chord = float(np.linalg.norm(pt1 - xyz_pts[-1]))
+            t3_new, speed_new = _tangent_3d(S1, corrected, tang_new, rational=rational)
         if t3_prev is not None and t3_new is not None:
-            cos3 = float(np.clip(np.dot(t3_prev, t3_new), -1.0, 1.0))
+            if trial is None:
+                cos3 = float(np.clip(np.dot(t3_prev, t3_new), -1.0, 1.0))
             angle3 = float(np.arccos(abs(cos3)))
             # Chord-deviation rejection: sagitta ≈ chord·angle/8. If this
             # step's xyz chord deviates more than sag_tol from the curve,
@@ -3189,7 +3206,7 @@ def _march_to_boundary(
                     break
                 h = max(h_floor, h * 0.5)
                 continue
-            if _mid_chord_deviates(S1, S2, current, corrected,
+            if trial is None and _mid_chord_deviates(S1, S2, current, corrected,
                                    xyz_pts[-1], pt1, atol, sag_tol,
                                    rational) and h > 2.0 * h_floor:
                 rejects += 1

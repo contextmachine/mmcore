@@ -55,7 +55,9 @@ from mmcore.nurbs._nurbs_knots import decompose_surface, link_curves, reverse_cu
 from mmcore.numeric._aabb import aabb, aabb_intersect_fast_3d, aabb_intersection
 from mmcore.numeric.algorithms.cygjk import gjk
 from mmcore.numeric.vectors import unit
-from mmcore.numeric.gauss_map import compute_gauss_map_rational
+from mmcore.numeric.intersection.ssx._ssx5_singular import (
+    _same_param_product_vec_scalar, sigma_normal_net,
+)
 from mmcore.numeric.intersection.ssx.refine import refine_intersection_point
 from mmcore.numeric.bvh.lbvh import AABB, build_bvh, bvh_intersect
 TIME_PROF_PRINT=False
@@ -405,7 +407,12 @@ class GaussMapBern:
     @property
     def _map(self):
         if self._gauss is None:
-            self._gauss = compute_gauss_map_rational(self.surface)
+            w = self.surface[..., 3]
+            normal = sigma_normal_net(self.surface, rational=True)
+            xyz = _same_param_product_vec_scalar(normal, np.ones((2, 2)))
+            w2 = _same_param_product_vec_scalar(w[..., None], w)
+            w4 = _same_param_product_vec_scalar(w2, w2[..., 0])
+            self._gauss = np.concatenate((xyz, w4), axis=2)
         return self._gauss
 
     # ---- surface geometry caches ----

@@ -293,21 +293,11 @@ cdef bint _jet(const double[:, :, :] net, double u, double v, double[:, ::1] wor
     return True
 
 
-def regular_tangent(const double[:, :, :] a not None, const double[:, :, :] b not None,
-                    double s, double t, double u, double v):
-    if (a.shape[2] != 4 or b.shape[2] != 4 or min(a.shape[0], a.shape[1], b.shape[0], b.shape[1]) < 2):
-        return None
-    cdef double[:, ::1] work = np.empty((4, max(a.shape[0], a.shape[1], b.shape[0], b.shape[1])))
-    cdef double j[4][3]
-    cdef double p[3]
-    cdef double q[3]
+cdef bint _unit_tangent(double j[4][3], double *tang) noexcept nogil:
     cdef double n[3]
     cdef double m[3]
-    cdef double tang[4]
     cdef double total = 0., norm2 = 0., length
     cdef int i
-    if not (_jet(a, s, t, work, p, j[0], j[1]) and _jet(b, u, v, work, q, j[2], j[3])):
-        return None
     _cross(j[0], j[1], n)
     _cross(j[2], j[3], m)
     tang[0], tang[1] = _dot(j[1], m), -_dot(j[0], m)
@@ -316,9 +306,27 @@ def regular_tangent(const double[:, :, :] a not None, const double[:, :, :] b no
         total += _dot(j[i], j[i])
         norm2 += tang[i] * tang[i]
     if not (isfinite(norm2) and norm2 > DBL_EPSILON*total*total*total):
-        return None
+        return False
     length = sqrt(norm2)
-    return (np.array((tang[0]/length, tang[1]/length, tang[2]/length, tang[3]/length)),
+    for i in range(4):
+        tang[i] /= length
+    return True
+
+
+def regular_tangent(const double[:, :, :] a not None, const double[:, :, :] b not None,
+                    double s, double t, double u, double v):
+    if (a.shape[2] != 4 or b.shape[2] != 4 or min(a.shape[0], a.shape[1], b.shape[0], b.shape[1]) < 2):
+        return None
+    cdef double[:, ::1] work = np.empty((4, max(a.shape[0], a.shape[1], b.shape[0], b.shape[1])))
+    cdef double j[4][3]
+    cdef double p[3]
+    cdef double q[3]
+    cdef double tang[4]
+    if not (_jet(a, s, t, work, p, j[0], j[1]) and _jet(b, u, v, work, q, j[2], j[3])):
+        return None
+    if not _unit_tangent(j, tang):
+        return None
+    return (np.array((tang[0], tang[1], tang[2], tang[3])),
             np.array((p[0],p[1],p[2])), np.array((q[0],q[1],q[2])))
 
 
@@ -413,28 +421,20 @@ cdef bint _dual_step(double j[4][3], double *r, double *q) noexcept nogil:
     return moved
 
 
-def regular_correct(const double[:, :, :] a not None, const double[:, :, :] b not None,
-                    double s, double t, double u, double v, int iterations, double tol):
+cdef bint _regular_correction(const double[:, :, :] a, const double[:, :, :] b,
+                              double[:, ::1] work, double *q, double *p1, double j[4][3],
+                              int iterations, double tol, double *gap, double *sine) noexcept nogil:
     cdef int i
-    cdef double q[4]
-    cdef double p1[3]
     cdef double p2[3]
     cdef double r[3]
-    cdef double j[4][3]
     cdef double n[3]
     cdef double m[3]
     cdef double product[3]
-    cdef double denominator, gap2, sine
-    if (a.shape[2] != 4 or b.shape[2] != 4 or a.shape[0] == 0 or a.shape[1] == 0
-            or b.shape[0] == 0 or b.shape[1] == 0):
-        return None
-    cdef Py_ssize_t longest = max(a.shape[0], a.shape[1], b.shape[0], b.shape[1])
-    cdef double[:, ::1] work = np.empty((4, longest), dtype=np.float64)
-    q[0], q[1], q[2], q[3] = s, t, u, v
+    cdef double denominator, gap2
     for i in range(iterations+1):
         if not (_jet(a, q[0], q[1], work, p1, j[0], j[1])
                 and _jet(b, q[2], q[3], work, p2, j[2], j[3])):
-            return None
+            return False
         r[0], r[1], r[2] = p1[0]-p2[0], p1[1]-p2[1], p1[2]-p2[2]
         gap2 = _dot(r, r)
         if gap2 < tol * tol:
@@ -443,14 +443,100 @@ def regular_correct(const double[:, :, :] a not None, const double[:, :, :] b no
             _cross(n, m, product)
             denominator = _dot(n, n) * _dot(m, m)
             if not denominator > 0. or not isfinite(denominator):
-                return None
-            sine = sqrt(_dot(product, product) / denominator)
-            if not sine > sqrt(DBL_EPSILON):
-                return None
-            return q[0], q[1], q[2], q[3], sqrt(gap2), sine
+                return False
+            sine[0] = sqrt(_dot(product, product) / denominator)
+            gap[0] = sqrt(gap2)
+            return sine[0] > sqrt(DBL_EPSILON)
         if i == iterations or not _dual_step(j, r, q):
+            return False
+    return False
+
+
+def regular_correct(const double[:, :, :] a not None, const double[:, :, :] b not None,
+                    double s, double t, double u, double v, int iterations, double tol):
+    cdef double q[4]
+    cdef double p1[3]
+    cdef double j[4][3]
+    cdef double gap, sine
+    if (a.shape[2] != 4 or b.shape[2] != 4 or a.shape[0] == 0 or a.shape[1] == 0
+            or b.shape[0] == 0 or b.shape[1] == 0):
+        return None
+    cdef Py_ssize_t longest = max(a.shape[0], a.shape[1], b.shape[0], b.shape[1])
+    cdef double[:, ::1] work = np.empty((4, longest), dtype=np.float64)
+    q[0], q[1], q[2], q[3] = s, t, u, v
+    if not _regular_correction(a, b, work, q, p1, j, iterations, tol, &gap, &sine):
+        return None
+    return q[0], q[1], q[2], q[3], gap, sine
+
+
+def regular_trial(const double[:, :, :] a not None, const double[:, :, :] b not None,
+                  const double[:] start not None, const double[:] predicted not None,
+                  const double[:] xyz not None, const double[:] direction not None,
+                  const double[:] previous not None, double atol, double sag,
+                  int iterations, double tol, bint check_chord):
+    cdef double q[4]
+    cdef double p[3]
+    cdef double j[4][3]
+    cdef double tangent[4]
+    cdef double spatial[3]
+    cdef double chord[3]
+    cdef double mid[4]
+    cdef double xm[3]
+    cdef double gap, sine, alignment, length, speed, distance, cosine, ratio, norm2, scale
+    cdef int i
+    if (a.shape[2] != 4 or b.shape[2] != 4 or min(a.shape[0], a.shape[1], b.shape[0], b.shape[1]) < 2
+            or start.shape[0] != 4 or predicted.shape[0] != 4 or xyz.shape[0] != 3
+            or direction.shape[0] != 4 or previous.shape[0] != 3):
+        return None
+    cdef Py_ssize_t longest = max(a.shape[0], a.shape[1], b.shape[0], b.shape[1])
+    cdef double[:, ::1] work = np.empty((4, longest), dtype=np.float64)
+    for i in range(4):
+        q[i] = predicted[i]
+    if not _regular_correction(a, b, work, q, p, j, iterations, tol, &gap, &sine):
+        return None
+    if gap > atol * sine or not _unit_tangent(j, tangent):
+        return None
+    alignment = 0.
+    for i in range(4):
+        alignment += tangent[i]*direction[i]
+    if alignment < 0.:
+        for i in range(4):
+            tangent[i] = -tangent[i]
+    for i in range(3):
+        spatial[i] = tangent[0]*j[0][i] + tangent[1]*j[1][i]
+        chord[i] = p[i] - xyz[i]
+    speed = sqrt(_dot(spatial, spatial))
+    norm2 = _dot(chord, chord)
+    scale = sqrt(_dot(j[0], j[0]) + _dot(j[1], j[1]))
+    if (not isfinite(speed) or not speed > sqrt(DBL_EPSILON) * scale
+            or not isfinite(norm2) or not norm2 > DBL_EPSILON**2 * _dot(p, p)):
+        return None
+    cosine = 0.
+    for i in range(3):
+        spatial[i] /= speed
+        cosine += previous[i]*spatial[i]
+    length = sqrt(norm2)
+    if check_chord:
+        for i in range(4):
+            mid[i] = .5 * (q[i] + start[i])
+        if not _regular_correction(a, b, work, mid, xm, j, iterations, tol, &gap, &sine):
             return None
-    return None
+        if gap > atol * sine:
+            return None
+        ratio = 0.
+        for i in range(3):
+            ratio += (xm[i]-xyz[i]) * chord[i]
+        ratio = fmax(0., fmin(1., ratio/norm2))
+        for i in range(3):
+            xm[i] = xyz[i] + ratio*chord[i] - xm[i]
+        distance = sqrt(_dot(xm, xm))
+        if not distance <= sag:
+            return False
+    return (np.array((q[0], q[1], q[2], q[3])),
+            np.array((tangent[0], tangent[1], tangent[2], tangent[3])),
+            np.array((p[0], p[1], p[2])),
+            np.array((spatial[0], spatial[1], spatial[2])),
+            speed, length, fmin(1., fabs(cosine)))
 
 
 cdef double _chord_bound(const double[:, :, :] net, const double[:, :] blend,
@@ -522,3 +608,128 @@ def chord_bounds(const double[:, :, :] net not None, const double[:, :] blend no
 
 
 include "_ssx_regular.pxi"
+
+
+cdef inline bint _support_interval(const double[:, :, :] points, Py_ssize_t i,
+                                    const double *axis, double shift,
+                                    double *low, double *high) noexcept nogil:
+    cdef Py_ssize_t j
+    cdef double value
+    low[0], high[0] = INFINITY, -INFINITY
+    for j in range(points.shape[1]):
+        value = (points[i, j, 0] * axis[0] + points[i, j, 1] * axis[1]
+                 + points[i, j, 2] * axis[2]) + shift
+        if not isfinite(value):
+            return False
+        low[0] = fmin(low[0], value)
+        high[0] = fmax(high[0], value)
+    return True
+
+
+def separated_on_axes(const double[:, :, :] first not None, const double[:, :, :] second not None,
+                      const double[:, :] delta not None, const double[:, :, :] axes not None,
+                      const double[:, :] scale not None, double atol, double roundoff):
+    cdef Py_ssize_t count = first.shape[0], i, j, k
+    cdef double axis[3]
+    cdef double length, error, shift, low_a, high_a, low_b, high_b, gap
+    if (count != second.shape[0] or count != delta.shape[0] or count != axes.shape[0]
+            or count != scale.shape[0] or first.shape[2] != 3 or second.shape[2] != 3
+            or delta.shape[1] != 3 or axes.shape[2] != 3 or scale.shape[1] != 3
+            or first.shape[1] == 0 or second.shape[1] == 0):
+        raise ValueError("Expected paired nonempty spatial control nets, origins, axes and scales")
+    flags = np.zeros(count, dtype=np.uint8)
+    cdef unsigned char[::1] separated = flags
+    with nogil:
+        for i in range(count):
+            for j in range(axes.shape[1]):
+                for k in range(3):
+                    axis[k] = axes[i, j, k]
+                length = sqrt(_dot(axis, axis))
+                if not isfinite(length) or length <= DBL_MIN:
+                    continue
+                shift, error = 0., 0.
+                for k in range(3):
+                    axis[k] /= length
+                    shift += delta[i, k] * axis[k]
+                    error += fmax(1., scale[i, k]) * roundoff * fabs(axis[k])
+                if not _support_interval(first, i, axis, 0., &low_a, &high_a):
+                    continue
+                if not _support_interval(second, i, axis, shift, &low_b, &high_b):
+                    continue
+                gap = fmax(low_b - high_a, low_a - high_b)
+                if isfinite(gap) and gap > nextafter(2. * atol + error, INFINITY):
+                    separated[i] = 1
+                    break
+    return flags.view(np.bool_)
+
+
+cdef bint _rim_fits(const double[:, :] curve, double *start, double *chord,
+                    double tol) noexcept nogil:
+    cdef Py_ssize_t n = curve.shape[0], k, i
+    cdef double w_min = INFINITY, maximum = 0., a, b, weight, term
+    cdef double r[3]
+    for i in range(n+1):
+        a = (<double>(n-i)) / n
+        b = (<double>i) / n
+        if i < n:
+            if not (curve[i, 3] > 0. and isfinite(curve[i, 3])):
+                return False
+            w_min = fmin(w_min, curve[i, 3])
+        weight = b * curve[i-1, 3] if i else 0.
+        for k in range(3):
+            term = 0.
+            if i < n:
+                term = a * (curve[i, k] - start[k] * curve[i, 3])
+            if i:
+                term += b * (curve[i-1, k] - start[k] * curve[i-1, 3])
+            r[k] = term - weight * chord[k]
+        term = _dot(r, r)
+        if not isfinite(term):
+            return False
+        maximum = fmax(maximum, term)
+    return sqrt(maximum) <= 0.5 * tol * w_min
+
+
+def rim_endpoints(const double[:, :] a not None, const double[:, :] b not None,
+                  double tol, double step):
+    cdef double ends[2][3]
+    cdef double chord[3]
+    cdef Py_ssize_t i, j, k, row
+    if not a.shape[0] or not b.shape[0] or a.shape[1] != 4 or b.shape[1] != 4:
+        raise ValueError("Expected two nonempty homogeneous spatial curves")
+    for row in range(2):
+        i, j = row*(a.shape[0]-1), row*(b.shape[0]-1)
+        if not (a[i, 3] > 0. and b[j, 3] > 0.):
+            return None
+        for k in range(3):
+            ends[row][k] = 0.5 * (a[i, k]/a[i, 3] + b[j, k]/b[j, 3])
+    for k in range(3):
+        chord[k] = ends[1][k] - ends[0][k]
+    if (not sqrt(_dot(chord, chord)) <= step
+            or not _rim_fits(a, ends[0], chord, tol)
+            or not _rim_fits(b, ends[0], chord, tol)):
+        return None
+    return np.array(((ends[0][0], ends[0][1], ends[0][2]),
+                     (ends[1][0], ends[1][1], ends[1][2])))
+
+
+def vector_excludes_zero(const double[:, :] controls not None, double scale, double margin):
+    cdef Py_ssize_t axis, row
+    cdef double value, low, high, bound
+    if controls.shape[0] == 0 or not isfinite(scale):
+        return False
+    for axis in range(controls.shape[1]):
+        low, high = INFINITY, -INFINITY
+        for row in range(controls.shape[0]):
+            value = controls[row, axis]
+            if not isfinite(value):
+                break
+            low = fmin(low, value)
+            high = fmax(high, value)
+            if low <= 0. <= high:
+                break
+        else:
+            bound = margin * fmax(scale, fmax(high, -low))
+            if low > bound or high < -bound:
+                return True
+    return False

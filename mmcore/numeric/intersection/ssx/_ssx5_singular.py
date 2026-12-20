@@ -25,7 +25,7 @@ from mmcore.numeric.bern import (
     bernstein_eval_nd,
     de_casteljau_split_nd,
 )
-from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, patch_product
+from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, patch_product, vector_excludes_zero
 
 
 # --- Roundoff margin for Bernstein hull sign tests (ledger L1) ---------------
@@ -278,10 +278,7 @@ class VectorBoxNet(BoxNet):
     def excludes_zero(self) -> bool:
         c = self.coeffs
         flat = c.reshape(-1, c.shape[-1])
-        mn = flat.min(axis=0)
-        mx = flat.max(axis=0)
-        m = _HULL_MARGIN_K_EPS * np.maximum(self.scale, np.maximum(mx, -mn))
-        return bool(np.any((mn > m) | (mx < -m)))
+        return vector_excludes_zero(flat, self.scale, _HULL_MARGIN_K_EPS)
 
     def split(self, global_axis: int, t: float = 0.5):
         if global_axis not in self.axes:

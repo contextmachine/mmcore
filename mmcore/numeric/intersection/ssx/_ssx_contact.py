@@ -5,6 +5,7 @@ from itertools import product
 import numpy as np
 
 from mmcore.numeric.bern import de_casteljau_split_nd
+from mmcore.numeric.intersection.ssx._ssx_kernels import rim_endpoints
 from mmcore.numeric.intersection.ssx._ssx5_overlap import SSXOverlapRegion
 from mmcore.numeric.intersection.ssx._ssx5_singular import (
     _HULL_MARGIN_K_EPS,
@@ -15,7 +16,6 @@ from mmcore.numeric.intersection.ssx._ssx_substrate import (
     hemisphere_witness_incremental_fast,
 )
 from mmcore.numeric.intersection.ssx._ssx_support import (
-    _lift,
     collapsed_edges,
     regular_projection,
 )
@@ -122,18 +122,8 @@ def _paths(first, second, vertices, atol, step, charge):
         if not charge(cost):
             return None
         a, b, low, high = pending.pop()
-        endpoints = []
-        for net in (a, b):
-            ends = net[[0, -1]]
-            endpoints.append(ends[:, :3] / ends[:, 3:])
-        xyz = 0.5 * (endpoints[0] + endpoints[1])
-        valid = np.linalg.norm(xyz[1] - xyz[0]) <= step
-        for net in (a, b):
-            centered = net[:, :3] - xyz[0] * net[:, 3:]
-            residual = _lift(centered, 0) - _lift(net[:, 3:], 0, 0.0, 1.0) * (xyz[1] - xyz[0])
-            if not np.max(np.linalg.norm(residual, axis=1)) <= 0.5 * atol * np.min(net[:, 3]):
-                valid = False
-        if valid and high - low < 1.0:
+        xyz = rim_endpoints(a, b, atol, step) if high - low < 1.0 else None
+        if xyz is not None:
             if not out:
                 out.append((vertices[0], xyz[0]))
             out.append((vertices[0] * (1.0 - high) + vertices[1] * high, xyz[1]))

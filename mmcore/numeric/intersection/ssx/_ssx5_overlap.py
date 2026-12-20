@@ -829,15 +829,11 @@ def _signed_area(poly):
 
 def _point_in_polygon(pt, poly):
     x, y = float(pt[0]), float(pt[1])
-    inside = False
-    for k in range(len(poly) - 1):
-        x1, y1 = poly[k]
-        x2, y2 = poly[k + 1]
-        if (y1 > y) != (y2 > y):
-            xin = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-            if x < xin:
-                inside = not inside
-    return inside
+    poly = np.asarray(poly)
+    crosses = (poly[:-1, 1] > y) != (poly[1:, 1] > y)
+    a, b = poly[:-1][crosses], poly[1:][crosses]
+    hits = a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+    return bool(np.count_nonzero(x < hits) % 2)
 
 
 def _dist_point_polyline_2d(p, poly):

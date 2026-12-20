@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from mmcore.numeric.algorithms import cygjk
+from mmcore.numeric.intersection.ssx._ssx_kernels import separated_on_axes
 
 # Source checkouts with an older native extension still get the axis filter.
 # A rebuilt extension adds the optional, independently checked GJK proposal.
@@ -65,34 +66,7 @@ def _separated_on_axes(first, second, delta, axes, coordinate_scale, atol):
     subtractions at the original coordinate scale. Axis-fitting accuracy
     is immaterial: every finite nonzero direction is a valid test axis.
     """
-    lengths = np.linalg.norm(axes, axis=-1)
-    valid = np.isfinite(lengths) & (lengths > np.finfo(float).tiny)
-    axes = axes / np.where(valid, lengths, 1.)[..., None]
-    def interval(points, shift=None):
-        # Also chunk the control axis: even one unusually high-degree pair
-        # must not allocate an unrestricted controls-by-directions tensor.
-        block = max(1, _PROJECTION_ENTRIES // (len(points)*axes.shape[1]))
-        low = np.full(axes.shape[:2], np.inf)
-        high = np.full(axes.shape[:2], -np.inf)
-        for begin in range(0, points.shape[1], block):
-            projection = np.einsum('npi,nai->npa', points[:, begin:begin+block], axes)
-            if shift is not None:
-                projection += shift[:, None, :]
-            low = np.minimum(low, projection.min(axis=1))
-            high = np.maximum(high, projection.max(axis=1))
-        return low, high
-
-    low_a, high_a = interval(first)
-    low_b, high_b = interval(second, np.einsum('ni,nai->na', delta, axes))
-    valid &= (np.isfinite(low_a) & np.isfinite(high_a)
-              & np.isfinite(low_b) & np.isfinite(high_b))
-    # Multiply by epsilon before summing, so a finite world magnitude does
-    # not overflow merely while computing its (much smaller) error bound.
-    error = np.einsum('ni,nai->na',
-                      np.maximum(1., coordinate_scale)*_ROUNDOFF, np.abs(axes))
-    clearance = np.nextafter(2.*atol + error, np.inf)
-    gap = np.maximum(low_b-high_a, low_a-high_b)
-    return np.any(valid & np.isfinite(gap) & (gap > clearance), axis=1)
+    return separated_on_axes(first, second, delta, axes, coordinate_scale, atol, _ROUNDOFF)
 
 
 def _filter_hull_pairs(patches1, patches2, pairs, atol, *, stats=None,
@@ -137,32 +111,30 @@ def _filter_hull_pairs(patches1, patches2, pairs, atol, *, stats=None,
 
         product = first.offsets.shape[1]*second.offsets.shape[1]
         if use_gjk and _gjk_axis is not None and product <= _GJK_MAX_CONTROL_PRODUCT:
-            proposed = []
-            for index in np.flatnonzero(keep):
-                a, b = ai[index], bi[index]
-                delta = second.origins[b]-first.origins[a]
-                pa, pb = first.offsets[a], second.offsets[b]+delta
-                if not (np.isfinite(pa).all() and np.isfinite(pb).all()):
-                    continue
+            survivors = np.flatnonzero(keep)
+            for start in range(0, len(survivors), batch_size):
+                ids = survivors[start:start + batch_size]
+                a, b = ai[ids], bi[ids]
+                delta = second.origins[b] - first.origins[a]
+                pa, pb = first.offsets[a], second.offsets[b] + delta[:, None, :]
+                valid = np.isfinite(pa).all(axis=(1, 2)) & np.isfinite(pb).all(axis=(1, 2))
+                proposed = []
+                for index in np.flatnonzero(valid):
+                    direction = _gjk_axis(pa[index], pb[index], tol=1e-12, max_iter=25)
+                    if direction is not None and np.shape(direction) == (3,):
+                        proposed.append((index, direction))
                 if stats is not None:
-                    stats['gjk_calls'] += 1
-                axis = _gjk_axis(pa, pb, tol=1e-12, max_iter=25)
-                if axis is None:
+                    stats['gjk_calls'] += int(np.count_nonzero(valid))
+                if not proposed:
                     continue
-                axis = np.asarray(axis, dtype=float)
-                if axis.shape != (3,) or not np.isfinite(axis).all():
-                    continue
-                proposed.append((index, axis))
-            for start in range(0, len(proposed), batch_size):
-                ids, directions = zip(*proposed[start:start+batch_size])
-                indices = np.asarray(ids)
-                a, b = ai[indices], bi[indices]
-                delta = second.origins[b]-first.origins[a]
+                rows, directions = zip(*proposed)
+                rows = np.asarray(rows)
+                a, b = a[rows], b[rows]
                 scale = np.maximum(first.coordinate_scale[a], second.coordinate_scale[b])
                 separated = _separated_on_axes(
-                    first.offsets[a], second.offsets[b], delta,
-                    np.asarray(directions)[:, None, :], scale, atol)
-                keep[indices[separated]] = False
+                    pa[rows], second.offsets[b], delta[rows],
+                    np.asarray(directions, dtype=float)[:, None, :], scale, atol)
+                keep[ids[rows[separated]]] = False
                 if stats is not None:
                     stats['gjk_rejected'] += int(np.count_nonzero(separated))
     if stats is not None:
