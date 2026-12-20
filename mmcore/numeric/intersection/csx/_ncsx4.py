@@ -18,6 +18,7 @@ from mmcore.nurbs._nurbs_param_tol import (
 from mmcore.numeric.intersection._span_pairs import candidate_pairs as _candidate_pairs
 
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx as bez_csx_v4
+from mmcore.numeric.intersection.csx import _knot_contacts
 from mmcore.numeric.intersection.csx._hybrid import CSXContext
 from mmcore.numeric.intersection._parameter_mapping import (
     map_isolated, map_overlap, reject_parameter_aliases, strip_mapping_metadata,
@@ -409,6 +410,7 @@ def nurbs_csx(
 
     raw_isolated = []
     raw_overlaps = []
+    sources = {}
     candidates = _candidate_pairs(curve_segs, surf_patches, tol)
     # Candidate-scaled default allowance — a flat total that a handful of
     # ordinary span x patch pairs can exhaust is a mispriced exchange rate
@@ -462,6 +464,9 @@ def nurbs_csx(
                 status, context, return_status,
             )
             if mapped is not None:
+                if kwargs.get('tolerance_tier', True):
+                    _knot_contacts.resolve_endpoint_identity(mapped, pts_c, pts_s, rational)
+                sources[(seg_interval, *patch_interval)] = (pts_c, pts_s)
                 raw_isolated.append(mapped)
 
         for ovl in result['overlaps']:
@@ -470,6 +475,7 @@ def nurbs_csx(
                 ((pts_c, (0,)), (pts_s, (1, 2))), rational, tol,
                 status, context, return_status, extent_keys=('t',))
             if mapped is not None:
+                sources[(seg_interval, *patch_interval)] = (pts_c, pts_s)
                 raw_overlaps.append(mapped)
         if stop_after_span and min(_remaining_allowances(status)) <= 0:
             break
@@ -490,8 +496,17 @@ def nurbs_csx(
                            for i in _nearby_parameters(times, point[0], identity.ptol[0]))
 
             raw_isolated = [iso for iso in raw_isolated if not on_endpoint(iso)]
+
+        if status['complete'] and len(curve_segs) >= 3 and kwargs.get('tolerance_tier', True):
+            raw_isolated, merged_overlaps = _knot_contacts.resolve_internal_spans(
+                raw_isolated, merged_overlaps, curve, surface, curve_segs, sources,
+                rational, tol, status, return_status, kwargs.get('max_depth'))
     raw_isolated = reject_parameter_aliases(
         raw_isolated, ('t', 'u', 'v'), status, 'nurbs_csx assembly', return_status)
+    if (status['complete'] and len(sources) > 1 and len(raw_isolated) >= 3
+            and kwargs.get('tolerance_tier', True)):
+        raw_isolated = _knot_contacts.remove_redundant_cut_contacts(
+            raw_isolated, curve, surface, sources, rational, tol)
     deduped_isolated = _dedup_csx_isolated(raw_isolated, curve, surface, tol)
 
     # Remove the _micro tag from results

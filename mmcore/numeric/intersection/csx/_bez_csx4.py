@@ -641,23 +641,18 @@ def _surface_affine_path_homogeneous(S_h, u0, v0, u1, v1):
 _bernstein_product_1d = bernstein_product_1d
 
 
-def _certify_affine_csx_overlap(C, S, a, b, rational):
-    """Prove the affine endpoint correspondence is an exact overlap.
-
-    Certify that exact path by checking every coefficient of the homogeneous
-    residual C_xyz*W_S - S_xyz*W_C, not a finite set of tolerance samples.
-    """
+def _affine_residual_bounds(C, S, a, b, rational):
     c_pts = _cartesian_controls_for_exactness(C, rational)
     s_pts = _cartesian_controls_for_exactness(S, rational)
     if c_pts is None or s_pts is None:
-        return False
+        return None
     origin = np.asarray(c_pts).reshape(-1, 3)[0]
     C_h, c_src = _center_homogeneous_for_exactness(
         C, rational, origin, with_source_scale=True)
     S_h, s_src = _center_homogeneous_for_exactness(
         S, rational, origin, with_source_scale=True)
     if C_h is None or S_h is None:
-        return False
+        return None
     # The restricted affine path can contain an exactly-zero coordinate
     # produced by cancellation of nonzero source controls (for example the
     # y=0 line through a plane whose y controls are -0.5 and 1.5).  A
@@ -726,6 +721,15 @@ def _certify_affine_csx_overlap(C, S, a, b, rational):
                     source_product_scale, dtype=np.longdouble)[None, :]
                 + centering_factor * np.asarray(
                     centering_product_scale, dtype=np.longdouble)[None, :])
+    weight_error = (source_factor + op_factor) * c_weight_scale * s_weight_scale
+    return residual, roundoff, curve_h[:, -1], surf_h[:, -1], weight_error
+
+
+def _certify_affine_csx_overlap(C, S, a, b, rational):
+    bounds = _affine_residual_bounds(C, S, a, b, rational)
+    if bounds is None:
+        return False
+    residual, roundoff = bounds[:2]
     return bool(np.all(np.isfinite(residual))
                 and np.all(residual <= roundoff))
 
