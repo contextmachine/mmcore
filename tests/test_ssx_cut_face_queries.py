@@ -75,3 +75,27 @@ def test_narrow_parameter_interval_keeps_distinct_face_identities():
     assert ssx._on_axis_local(low, low, high) == 0
     assert ssx._on_axis_local(high, low, high) == 1
     assert ssx._on_axis_local(.5*(low+high), low, high) is None
+
+
+def test_shared_cut_contact_survives_later_subdivision(monkeypatch):
+    monkeypatch.setattr(ssx, '_ssx_tangent_4d', lambda *a, **k: (np.ones(4), None, None))
+    parent = SimpleNamespace(box=((0., 1.),)*4, g1=SimpleNamespace(surface=None), g2=SimpleNamespace(surface=None))
+    for side in (0, 1):
+        u = np.nextafter(.5, float(side))
+        grid = [[[], []], [[], []]]
+        ssx._register_cut_contacts(parent, [_root(u=u)], 0, .4, 0, 2, [.5], grid)
+        point, = grid[0][0]
+        for j, span in enumerate(((0., .5), (.5, 1.))):
+            child = ((0., .4), (.2, .4), span, (.5, 1.))
+            inherited = ssx._inherited_crossings(grid[0][j], child)
+            assert len(inherited) == 1 and inherited[0] is point
+            other = ((0., .4), (.4, 1.), span, (.5, 1.))
+            assert not ssx._inherited_crossings(grid[0][j], other)
+
+
+def test_cut_incidence_does_not_expand_to_neighboring_parameters():
+    lo, hi = .5, .5 + 8*np.spacing(.5)
+    assert ssx._in_cut_interval(lo, lo, hi) and ssx._in_cut_interval(hi, lo, hi)
+    assert not ssx._in_cut_interval(hi + (hi-lo), lo, hi)
+    assert not ssx._in_cut_interval(lo - (hi-lo), lo, hi)
+    assert not ssx._in_cut_interval(.5 + 1.e-10, 0., .5)

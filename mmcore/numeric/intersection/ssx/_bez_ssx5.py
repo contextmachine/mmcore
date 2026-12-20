@@ -6819,6 +6819,20 @@ def _query_cut_face_contacts(csx_fn, curve, surface, pieces, split_axis,
     return contacts
 
 
+def _in_cut_interval(value, low, high):
+    if low <= value <= high:
+        return True
+    roundoff = 64. * np.finfo(float).eps * max(1., abs(low), abs(high), abs(value))
+    margin = min(roundoff, .25 * (high - low))
+    return max(low - value, value - high) <= margin
+
+
+def _inherited_crossings(crossings, box):
+    return [point for point in crossings
+            if all(_in_cut_interval(point.stuv[axis], low, high)
+                   for axis, (low, high) in enumerate(box))]
+
+
 def _register_cut_contacts(cell, contacts, own_axis, cut_value, cut_index,
                             other_axis, other_cuts, grid):
     """Share each paired root across its closed incident child domains."""
@@ -6876,9 +6890,7 @@ def _register_cut_contacts(cell, contacts, own_axis, cut_value, cut_index,
         for index, (low, high) in enumerate(zip(boundaries, boundaries[1:])):
             # Share a face root across rounding differences at a common
             # cut, without assigning a nearby exterior root to that child.
-            margin = (64. * np.finfo(float).eps
-                      * max(1., abs(low), abs(high), abs(stuv[other_axis])))
-            if not low - margin <= stuv[other_axis] <= high + margin:
+            if not _in_cut_interval(stuv[other_axis], low, high):
                 continue
             if own_axis < 2:
                 grid[cut_index][index].append(crossing)
@@ -8437,10 +8449,7 @@ def bez_ssx(
                 sub_box[s2_axis] = (s2_lo, s2_hi)
                 sub_box = tuple(sub_box)
 
-                # Inherited crossings from parent — check ALL 4 axes
-                sub_inherited = [c for c in cell.crossings
-                                 if all(sub_box[ax][0]<= c.stuv[ax] <= sub_box[ax][1]
-                                        for ax in range(4))]
+                sub_inherited = _inherited_crossings(cell.crossings, sub_box)
 
                 # New crossings: deterministic from per-piece CSX grid.
                 # Dedup against inherited crossings and against each other —
