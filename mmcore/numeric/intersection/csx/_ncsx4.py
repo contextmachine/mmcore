@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections import deque
+
 import numpy as np
 
 from mmcore.nurbs._core import NURBSCurve, NURBSSurface
@@ -10,9 +13,9 @@ from mmcore.nurbs._nurbs_eval import (
 )
 from mmcore.nurbs._nurbs_knots import decompose_curve, decompose_surface
 from mmcore.nurbs._nurbs_param_tol import (
-    nurbs_curve_param_tolerance, nurbs_surface_param_tolerance,
+    _nurbs_curve_param_tol_conservative, nurbs_surface_param_tolerance,
 )
-from mmcore.numeric.bvh.lbvh import AABB, build_bvh, bvh_intersect
+from mmcore.numeric.intersection._span_pairs import candidate_pairs as _candidate_pairs
 
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx as bez_csx_v4
 from mmcore.numeric.intersection.csx._hybrid import CSXContext
@@ -31,14 +34,6 @@ def _is_rational_curve(curve: NURBSCurveTuple) -> bool:
 
 def _is_rational_surface(surface: NURBSSurfaceTuple) -> bool:
     return not np.all(surface.weights == 1.0)
-
-
-def _surface_patch_aabb(patch: NURBSSurfaceTuple, tol: float) -> AABB:
-    """AABB from surface patch control points, inflated by tol."""
-    pts = patch.control_points.reshape(-1, patch.control_points.shape[-1])
-    bb = AABB.from_points(pts)
-    bb.offset_inplace(tol)
-    return bb
 
 
 def _map_local_to_global_csx(t_loc, u_loc, v_loc, t0, t1, u0, u1, v0, v1):
@@ -161,8 +156,9 @@ class _OverlapIdentity:
         self.surface = surface
         self.tol = float(tol)
         ptol_u, ptol_v = nurbs_surface_param_tolerance(surface, tol)
-        self.ptol = (float(nurbs_curve_param_tolerance(curve, tol)),
-                     float(ptol_u), float(ptol_v))
+        ptol_t = _nurbs_curve_param_tol_conservative(
+            curve.control_points, curve.weights, curve.knot, curve.order - 1, tol)
+        self.ptol = (float(ptol_t), float(ptol_u), float(ptol_v))
         self.knots = (_interior_knots(curve.knot, curve.order),
                       _interior_knots(surface.knot_u, surface.order_u),
                       _interior_knots(surface.knot_v, surface.order_v))
@@ -172,8 +168,12 @@ class _OverlapIdentity:
         return all(abs(x - y) <= p for x, y, p in zip(a, b, self.ptol))
 
     def on_decomposition_boundary(self, point):
-        return any(len(knots) and float(np.min(np.abs(knots - x))) <= p
-                   for x, knots, p in zip(point, self.knots, self.ptol))
+        for x, knots, p in zip(point, self.knots, self.ptol):
+            pos = bisect_left(knots, x)
+            if ((pos and x - knots[pos-1] <= p)
+                    or (pos < len(knots) and knots[pos] - x <= p)):
+                return True
+        return False
 
     def twin(self, a, b):
         if abs(a[0] - b[0]) > self.ptol[0] or self.same(a, b):
@@ -221,17 +221,20 @@ def _merge_overlaps_by_t(overlaps, ptol_t, identity=None):
 
         def joinable(a, b):
             return identity.same(a, b) and identity.on_decomposition_boundary(a)
-    chains, seen = [], []
+    chains, active, seen = [], [], deque()
     for overlap in sorted(overlaps or (), key=lambda o: o['t_range'][0]):
         current = dict(overlap)
         start, end = _overlap_ends(current)
+        while seen and start[0] - seen[0][0][0] > ptol_t:
+            seen.popleft()
         current_exact = current.get('_exact_global_ranges')
         if any(same(start, a) and same(end, b)
                and (identity is not None or exact == current_exact)
                for a, b, exact in seen):
             continue
         seen.append((start, end, current_exact))
-        for chain in chains:
+        active = [c for c in active if start[0] - c['t_range'][1] <= ptol_t]
+        for chain in active:
             if not joinable(_overlap_ends(chain)[1], start):
                 continue
             prior_exact = chain.get('_exact_global_ranges')
@@ -250,19 +253,39 @@ def _merge_overlaps_by_t(overlaps, ptol_t, identity=None):
             break
         else:
             chains.append(current)
+            active.append(current)
     return chains
 
 
+def _nearby_parameters(sorted_t, t, radius):
+    pos = bisect_left(sorted_t, t)
+    for i in range(pos - 1, -1, -1):
+        if t - sorted_t[i] > radius:
+            break
+        yield i
+    for i in range(pos, len(sorted_t)):
+        if sorted_t[i] - t > radius:
+            break
+        yield i
+
+
 def _unify_twin_parameters(overlaps, identity):
-    groups = []
-    for overlap in overlaps:
-        for index, point in enumerate(_overlap_ends(overlap)):
-            for group in groups:
-                if any(identity.twin(point, other) for _o, _i, other in group):
-                    group.append((overlap, index, point))
-                    break
-            else:
-                groups.append([(overlap, index, point)])
+    entries = [(overlap, side, point) for overlap in overlaps
+               for side, point in enumerate(_overlap_ends(overlap))]
+    order = sorted(range(len(entries)), key=lambda i: entries[i][2][0])
+    times = [entries[i][2][0] for i in order]
+    groups, owners = [], []
+    for i, entry in enumerate(entries):
+        point = entry[2]
+        group_id = len(groups)
+        for pos in _nearby_parameters(times, point[0], identity.ptol[0]):
+            j = order[pos]
+            if j < i and owners[j] < group_id and identity.twin(point, entries[j][2]):
+                group_id = owners[j]
+        if group_id == len(groups):
+            groups.append([])
+        groups[group_id].append(entry)
+        owners.append(group_id)
     for group in groups:
         if len(group) < 2:
             continue
@@ -384,17 +407,9 @@ def nurbs_csx(
     curve_segs = decompose_curve(curve)
     surf_patches = decompose_surface(surface)
 
-    # Build BVHs
-    bvh_curves = build_bvh([
-        AABB.from_points(seg.control_points).offset(tol) for seg in curve_segs
-    ])
-    bvh_surfs = build_bvh([
-        _surface_patch_aabb(patch, tol) for patch in surf_patches
-    ])
-
     raw_isolated = []
     raw_overlaps = []
-    candidates = list(bvh_intersect(bvh_curves, bvh_surfs, exact=False))
+    candidates = _candidate_pairs(curve_segs, surf_patches, tol)
     # Candidate-scaled default allowance — a flat total that a handful of
     # ordinary span x patch pairs can exhaust is a mispriced exchange rate
     # (ledger L41 / review finding 2); explicit ``max_cells`` stays absolute.
@@ -408,9 +423,9 @@ def nurbs_csx(
     bezier_kwargs = _bezier_limit_kwargs(kwargs)
     bezier_kwargs["_context"] = CSXContext()
 
-    for a, b in candidates:
-        seg = curve_segs[a.object]
-        patch = surf_patches[b.object]
+    for i, j in candidates:
+        seg = curve_segs[i]
+        patch = surf_patches[j]
 
         if rational:
             pts_c = to_homogeneous_1d(seg.control_points, seg.weights)
@@ -459,16 +474,22 @@ def nurbs_csx(
         if stop_after_span and min(_remaining_allowances(status)) <= 0:
             break
 
-    identity = _OverlapIdentity(curve, surface, tol)
-    merged_overlaps = _merge_overlaps_by_t(raw_overlaps, identity.ptol[0], identity)
-    _unify_twin_parameters(merged_overlaps, identity)
+    merged_overlaps = []
+    if raw_overlaps:
+        identity = _OverlapIdentity(curve, surface, tol)
+        merged_overlaps = _merge_overlaps_by_t(raw_overlaps, identity.ptol[0], identity)
+        _unify_twin_parameters(merged_overlaps, identity)
 
-    tile_ends = [end for overlap in raw_overlaps for end in _overlap_ends(overlap)]
-    raw_isolated = [
-        iso for iso in raw_isolated
-        if not any(identity.same(point, end) or identity.twin(point, end)
-                   for point in ((iso['t'], iso['u'], iso['v']),)
-                   for end in tile_ends)]
+        if raw_isolated:
+            ends = sorted(end for tile in raw_overlaps for end in _overlap_ends(tile))
+            times = [end[0] for end in ends]
+
+            def on_endpoint(iso):
+                point = (iso['t'], iso['u'], iso['v'])
+                return any(identity.same(point, ends[i]) or identity.twin(point, ends[i])
+                           for i in _nearby_parameters(times, point[0], identity.ptol[0]))
+
+            raw_isolated = [iso for iso in raw_isolated if not on_endpoint(iso)]
     raw_isolated = reject_parameter_aliases(
         raw_isolated, ('t', 'u', 'v'), status, 'nurbs_csx assembly', return_status)
     deduped_isolated = _dedup_csx_isolated(raw_isolated, curve, surface, tol)

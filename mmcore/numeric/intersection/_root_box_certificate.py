@@ -4,6 +4,7 @@ Uniqueness tests establish at most one root. Separate exact evaluation or
 Krawczyk inclusion is required for existence; a small residual is not proof.
 """
 from itertools import combinations
+from math import comb
 from fractions import Fraction
 
 import numpy as np
@@ -15,15 +16,23 @@ from mmcore.numeric._bezier_common import restrict_net_axis_v
 def exact_bernstein_value(net, parameters):
     """Evaluate supplied binary coefficients at exact rational parameters."""
     source = np.asarray(net)
-    work = np.empty(source.shape, dtype=object)
-    for index in np.ndindex(source.shape):
-        work[index] = Fraction.from_float(float(source[index]))
-    for parameter in parameters:
+    numerators = [1]
+    denominator = 1
+    for axis, parameter in enumerate(parameters):
         t = parameter if isinstance(parameter, Fraction) else Fraction.from_float(float(parameter))
-        while len(work) > 1:
-            work = (1-t)*work[:-1]+t*work[1:]
-        work = work[0]
-    return tuple(work)
+        a, b = int(t.numerator), int(t.denominator)
+        degree = source.shape[axis] - 1
+        basis = [comb(degree, j) * a**j * (b-a)**(degree-j) for j in range(degree+1)]
+        numerators = [x*y for x in numerators for y in basis]
+        denominator *= b**degree
+    rows = source.reshape(len(numerators), -1).tolist()
+    values = []
+    for column in zip(*rows):
+        terms = [(w, float(x).as_integer_ratio()) for x, w in zip(column, numerators) if w]
+        common = max(d for _, (_, d) in terms)
+        total = sum(w*n*(common//d) for w, (n, d) in terms)
+        values.append(Fraction(total, denominator*common))
+    return tuple(values)
 
 
 def exact_residual_value(first, second, parameters, rational=False):

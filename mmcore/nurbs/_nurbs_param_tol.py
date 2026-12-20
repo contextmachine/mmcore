@@ -1,7 +1,7 @@
 import numpy as np
 from mmcore.nurbs._nurbs_eval import NURBSCurveTuple, evaluate_nurbs_curve, NURBSSurfaceTuple
+from mmcore.nurbs._core import _surface_control_bound
 
-import numpy as np
 
 def _bezier_curve_param_tol_conservative(P, w, tol, u0=0.0, u1=1.0):
     """
@@ -67,24 +67,9 @@ def _bezier_curve_param_tol_conservative(P, w, tol, u0=0.0, u1=1.0):
     if min_w <= 0.0:
         raise ValueError("All weights must be > 0 for this bound.")
 
-    inv_du = 1.0 / du
-
-    # OCC-inspired conservative "local variation" scan over edges (i-1 -> i),
-    # specialized to a single Bézier span: neighborhood = all control points.
-    Lmax = 0.0
-    for i in range(1, n):
-        Wi, Wim1 = float(w[i]), float(w[i - 1])
-        Pi, Pim1 = P[i], P[i - 1]
-
-        # For Bezier: Pj is the full control net (single span)
-        # term[j] = || (Pj-Pi)*Wi - (Pj-Pim1)*Wim1 ||_1
-        term = np.abs((P - Pi) * Wi - (P - Pim1) * Wim1).sum(axis=1)
-        value = float(term.max()) * inv_du
-        if value > Lmax:
-            Lmax = value
-
-    # Degree scaling + denominator lower bound, mirroring the OCC structure
-    L = (p * Lmax) / min_w
+    P = np.require(P, requirements=['A'])
+    w = np.require(w, requirements=['A'])
+    L = p * _surface_control_bound(P[:, None, :], w[:, None], None, p, 0, du) / min_w
 
     if L == 0.0:
         return float(tol)
@@ -277,46 +262,10 @@ def _bezier_surface_param_tol_conservative(P, w, tol,
     if dv <= 0.0:
         raise ValueError("Invalid v-interval: require v1 > v0.")
 
-    inv_du = 1.0 / du
-    inv_dv = 1.0 / dv
-
-    # Flatten the control net once; each scan uses max over the full neighborhood (single patch).
-    Pflat = P.reshape(-1, dim)
-
-    # --- u-direction scan (edges between (i-1,j) and (i,j)) ---
-
-    Lmax_u = 0.0
-    for i in range(1, nu):
-        for j in range(nv):
-            Wi = float(w[i, j])
-            Wim1 = float(w[i - 1, j])
-            Pi = P[i, j]
-            Pim1 = P[i - 1, j]
-
-            # term[k,l] = || (P[k,l]-Pi)*Wi - (P[k,l]-Pim1)*Wim1 ||_1
-            term = np.abs((Pflat - Pi) * Wi - (Pflat - Pim1) * Wim1).sum(axis=1)
-            value = float(term.max()) * inv_du
-            if value > Lmax_u:
-                Lmax_u = value
-
-    # Degree scaling + denominator lower bound, mirroring the OCC-style structure
-    L_u = (p * Lmax_u) / min_w
-
-    # --- v-direction scan (edges between (i,j-1) and (i,j)) ---
-    Lmax_v = 0.0
-    for i in range(nu):
-        for j in range(1, nv):
-            Wj = float(w[i, j])
-            Wjm1 = float(w[i, j - 1])
-            Pj = P[i, j]
-            Pjm1 = P[i, j - 1]
-
-            term = np.abs((Pflat - Pj) * Wj - (Pflat - Pjm1) * Wjm1).sum(axis=1)
-            value = float(term.max()) * inv_dv
-            if value > Lmax_v:
-                Lmax_v = value
-
-    L_v = (q * Lmax_v) / min_w
+    P = np.require(P, requirements=['A'])
+    w = np.require(w, requirements=['A'])
+    L_u = p * _surface_control_bound(P, w, None, p, q, du) / min_w
+    L_v = q * _surface_control_bound(P.swapaxes(0, 1), w.T, None, q, p, dv) / min_w
 
     RealSmall = np.finfo(float).tiny
     tol_u = tol if L_u == 0.0 else min(tol, tol / max(L_u, RealSmall))
@@ -362,36 +311,21 @@ def _nurbs_curve_param_tol_conservative(P, w, U, p, tol):
     a local maximum over neighborhoods of control points and involves scaling based
     on the largest local variation observed.
     """
-    n, dim = P.shape
-    assert U.shape[0] == n + p + 1
+    P = np.require(P, dtype=np.float64, requirements=['A'])
+    w = np.require(w, dtype=np.float64, requirements=['A'])
+    U = np.require(U, dtype=np.float64, requirements=['A'])
     min_w = float(np.min(w))
     if min_w <= 0:
         raise ValueError("All original weights must be > 0 for this bound.")
-    Lmax = 0.0
-    # edges i-1 -> i, with their knot-block [U_i, U_{i+p}]
-    for i in range(1, n):
-        du = U[i + p] - U[i]
-        if du <= 0:
-            continue  # degenerate or repeated knots; skip or handle specially
-        inv_du = 1.0 / du
-        # OCC's neighborhood: [i-(p+1), i+(2p+1))
-        lower = max(0, i - (p + 1))
-        upper = min(n, i + (2 * p + 1))
-        Wi, Wim1 = w[i], w[i - 1]
-        Pi, Pim1 = P[i], P[i - 1]
-        # inner max over j in neighborhood
-        # vector form; loop is fine too if you prefer clarity
-        Pj = P[lower:upper]                       # (m, dim)
-        term = np.abs((Pj - Pi) * Wi - (Pj - Pim1) * Wim1).sum(axis=1)  # (m,)
-        value = term.max() * inv_du
-        if value > Lmax:
-            Lmax = value
+    Lmax = _surface_control_bound(P[:, None, :], w[:, None], U, p, 0)
     # degree scaling and denominator lower bound, exactly like OCC
     L = (p * Lmax) / min_w
     # final parametric tolerance
     RealSmall = np.finfo(float).tiny  # mirror OCC's "RealSmall()" idea
     tol_u = tol / max(L, RealSmall)
     return tol_u
+
+
 def _nurbs_surface_param_tol_conservative(P, w, U, V, p, q, tol)->tuple[float,float]:
     """
     Computes conservative parametric tolerances for a NURBS surface.
@@ -439,72 +373,13 @@ def _nurbs_surface_param_tol_conservative(P, w, U, V, p, q, tol)->tuple[float,fl
 
     RealSmall = np.finfo(float).tiny
 
-    # ------------------------------------------------------------------
-    # u-direction: edges (i-1, j) -> (i, j), knot block [U_i, U_{i+p}]
-    # ------------------------------------------------------------------
-    Lmax_u = 0.0
-    for i in range(1, n_u):
-        du = U[i + p] - U[i]
-        if du <= 0:
-            continue
-        inv_du = 1.0 / du
-
-        u_lo = max(0, i - (p + 1))
-        u_hi = min(n_u, i + (2 * p + 1))
-
-        for j in range(n_v):
-            v_lo = max(0, j - (q + 1))
-            v_hi = min(n_v, j + (2 * q + 1))
-
-            Wi  = w[i, j]
-            Wim = w[i - 1, j]
-            Pi  = P[i, j]          # (dim,)
-            Pim = P[i - 1, j]      # (dim,)
-
-            # neighbourhood block
-            Pkls = P[u_lo:u_hi, v_lo:v_hi]              # (mu, mv, dim)
-            Pkls_flat = Pkls.reshape(-1, dim)            # (mu*mv, dim)
-
-            term = np.abs(
-                (Pkls_flat - Pi) * Wi - (Pkls_flat - Pim) * Wim
-            ).sum(axis=1)
-
-            value = term.max() * inv_du
-            if value > Lmax_u:
-                Lmax_u = value
-
-    # ------------------------------------------------------------------
-    # v-direction: edges (i, j-1) -> (i, j), knot block [V_j, V_{j+q}]
-    # ------------------------------------------------------------------
-    Lmax_v = 0.0
-    for j in range(1, n_v):
-        dv = V[j + q] - V[j]
-        if dv <= 0:
-            continue
-        inv_dv = 1.0 / dv
-
-        v_lo = max(0, j - (q + 1))
-        v_hi = min(n_v, j + (2 * q + 1))
-
-        for i in range(n_u):
-            u_lo = max(0, i - (p + 1))
-            u_hi = min(n_u, i + (2 * p + 1))
-
-            Wj  = w[i, j]
-            Wjm = w[i, j - 1]
-            Pj  = P[i, j]          # (dim,)
-            Pjm = P[i, j - 1]      # (dim,)
-
-            Pkls = P[u_lo:u_hi, v_lo:v_hi]
-            Pkls_flat = Pkls.reshape(-1, dim)
-
-            term = np.abs(
-                (Pkls_flat - Pj) * Wj - (Pkls_flat - Pjm) * Wjm
-            ).sum(axis=1)
-
-            value = term.max() * inv_dv
-            if value > Lmax_v:
-                Lmax_v = value
+    controls = np.require(P, dtype=np.float64, requirements=['A'])
+    weights = np.require(w, dtype=np.float64, requirements=['A'])
+    Lmax_u = _surface_control_bound(
+        controls, weights, np.require(U, dtype=np.float64, requirements=['A']), p, q)
+    Lmax_v = _surface_control_bound(
+        controls.swapaxes(0, 1), weights.T,
+        np.require(V, dtype=np.float64, requirements=['A']), q, p)
 
     # degree scaling + weight denominator (mirrors OCC)
     L_u = (p * Lmax_u) / min_w

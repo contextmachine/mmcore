@@ -50,7 +50,7 @@ from mmcore.nurbs._nurbs_eval import (
 )
 from mmcore.nurbs._nurbs_knots import decompose_surface
 from mmcore.nurbs._nurbs_param_tol import nurbs_surface_param_tolerance
-from mmcore.numeric.bvh.lbvh import AABB, build_bvh, bvh_intersect
+from mmcore.numeric.intersection._span_pairs import candidate_pairs as _candidate_pairs
 from mmcore.numeric._work_budget import (
     SoftWorkBudget,
     REASON_WORK_BUDGET,
@@ -1510,29 +1510,6 @@ def _assemble_regions(raw, stitched, ctx, atol, agg,
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
-
-def _candidate_pairs(first, second, atol):
-    def boxes(patches):
-        controls = np.stack([p.control_points.reshape(-1, 3) for p in patches])
-        return controls.min(axis=1) - atol, controls.max(axis=1) + atol
-
-    def tree(patches):
-        return build_bvh([AABB(low, high) for low, high in zip(*boxes(patches))])
-
-    if not first or not second:
-        return []
-    if len(first)*len(second) > 2**20:
-        pairs = bvh_intersect(tree(first), tree(second), exact=False)
-        return sorted((int(a.object), int(b.object)) for a, b in pairs)
-    a, b = boxes(first)
-    c, d = boxes(second)
-    mask = np.ones((len(a), len(c)), dtype=bool)
-    for axis in range(3):
-        mask &= a[:, None, axis] <= d[:, axis]
-        mask &= b[:, None, axis] >= c[:, axis]
-    i, j = np.nonzero(mask)
-    return list(zip(i.tolist(), j.tolist()))
-
 
 def nurbs_ssx(surf1, surf2, atol=1e-3, **kwargs) -> dict:
     """NURBS x NURBS surface intersection over bez_ssx v5.

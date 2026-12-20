@@ -680,11 +680,26 @@ def split_curve_multiple(crv:NURBSCurveTuple, params:list[float]|NDArray[float])
     crvs.append(crv)
     return crvs
 
-def decompose_curve(crv:NURBSCurveTuple)->list[NURBSCurveTuple]:
-    params=np.unique(crv.knot)
-    params=params[1:][:params.shape[0]-2]
-
-    return split_curve_multiple(crv,params)
+def decompose_curve(crv: NURBSCurveTuple) -> list[NURBSCurveTuple]:
+    points = np.asarray(crv.control_points)
+    weights = np.asarray(crv.weights) if isinstance(crv, NURBSCurveTuple) else None
+    knots, indices, basis = _bezier_extraction(crv.knot, crv.order, len(points))
+    if len(knots) == 1 and basis is None and len(points) == crv.order:
+        return [crv]
+    if weights is not None and basis is not None and not np.all(weights == weights[0]):
+        homogeneous = _apply_extraction(to_homogeneous_1d(points, weights), indices, basis)
+        span_weights = homogeneous[..., -1]
+        controls = homogeneous[..., :-1] / span_weights[..., None]
+    else:
+        controls = _apply_extraction(points, indices, basis)
+        if weights is not None:
+            span_weights = weights[indices]
+    if weights is None:
+        return [crv._replace(knot=k.copy(), control_points=np.ascontiguousarray(cp))
+                for k, cp in zip(knots, controls)]
+    return [crv._replace(knot=k.copy(), control_points=np.ascontiguousarray(cp),
+                         weights=np.ascontiguousarray(w))
+            for k, cp, w in zip(knots, controls, span_weights)]
 
 
 def trim_curve(curve:NURBSCurveTuple, t0:float,t1:float):
@@ -1044,11 +1059,10 @@ def _bezier_extraction(knots, order, count):
     left, right = knots[spans], knots[spans + 1]
     pieces = np.repeat(np.column_stack((left, right)), order, axis=1)
     indices = spans[:, None] - degree + np.arange(order)
-    identity = np.eye(order)
     if np.all(knots[indices[:, 1:]] == left[:, None]) and np.all(
             knots[indices[:, :-1] + order] == right[:, None]):
         return pieces, indices, None
-    basis = identity[None, None, :, :]
+    basis = np.eye(order)[None, None, :, :]
     for level in range(1, order):
         active = order - level
         lo = knots[indices[:, level:]]

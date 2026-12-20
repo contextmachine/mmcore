@@ -3113,3 +3113,39 @@ cdef class SurfaceSurfaceEq:
         return self.evaluate(x)
 
 
+def _surface_control_bound(const double[:, :, :] points not None,
+                           const double[:, :] weights not None,
+                           const double[:] knots,
+                           Py_ssize_t degree, Py_ssize_t other_degree,
+                           double span=1.):
+    cdef Py_ssize_t n = points.shape[0], m = points.shape[1], dim = points.shape[2]
+    cdef Py_ssize_t i, j, a, b, d, first, last, bottom, top
+    cdef double width, inv, weight, previous, total, value, best = 0.
+    cdef volatile double left, right
+    if (weights.shape[0] != n or weights.shape[1] != m or not dim
+            or not 0 <= degree < n or not 0 <= other_degree < m
+            or (knots is not None and knots.shape[0] != n + degree + 1)):
+        raise ValueError("Inconsistent surface dimensions, degrees or knots")
+    with nogil:
+        for i in range(1, n):
+            width = span if knots is None else knots[i + degree] - knots[i]
+            if width <= 0.:
+                continue
+            inv = 1. / width
+            first = max(0, i - degree - 1)
+            last = min(n, i + 2 * degree + 1)
+            for j in range(m):
+                bottom = max(0, j - other_degree - 1)
+                top = min(m, j + 2 * other_degree + 1)
+                weight = weights[i, j]
+                previous = weights[i - 1, j]
+                for a in range(first, last):
+                    for b in range(bottom, top):
+                        total = 0.
+                        for d in range(dim):
+                            value = points[a, b, d]
+                            left = (value - points[i, j, d]) * weight
+                            right = (value - points[i - 1, j, d]) * previous
+                            total += fabs(left - right)
+                        best = max(best, total * inv)
+    return best
