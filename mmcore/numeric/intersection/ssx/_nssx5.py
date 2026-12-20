@@ -50,7 +50,9 @@ from mmcore.nurbs._nurbs_eval import (
 )
 from mmcore.nurbs._nurbs_knots import decompose_surface
 from mmcore.nurbs._nurbs_param_tol import nurbs_surface_param_tolerance
-from mmcore.numeric.intersection._span_pairs import candidate_pairs as _candidate_pairs
+from mmcore.numeric.intersection._span_pairs import (
+    axis_closed as _axis_closed, candidate_pairs as _candidate_pairs,
+)
 from mmcore.numeric._work_budget import (
     SoftWorkBudget,
     REASON_WORK_BUDGET,
@@ -112,30 +114,6 @@ def _as_surface_tuple(surf) -> NURBSSurfaceTuple:
 def _is_rational(surf: NURBSSurfaceTuple) -> bool:
     # Modeling tolerance must not change the surface being evaluated.
     return not bool(np.all(np.asarray(surf.weights) == 1.0))
-
-
-def _axis_closed(surf: NURBSSurfaceTuple, axis: int, atol=np.inf) -> bool:
-    """Recognize a structural C0 seam from clamped boundary controls.
-
-    Equal end control rows are actual boundary curves only for a clamped
-    knot axis. A narrow open patch must not acquire a periodic parameter
-    domain from a fixed world-space closeness threshold.
-    """
-    order = surf.order_u if axis == 0 else surf.order_v
-    knots = np.asarray(surf.knot_u if axis == 0 else surf.knot_v)
-    low, high = surf.interval()[axis]
-    if not (np.all(knots[:order] == low) and np.all(knots[-order:] == high)):
-        return False
-    cp = np.moveaxis(np.asarray(surf.control_points), axis, 0)
-    weights = np.moveaxis(np.asarray(surf.weights), axis, 0)
-    if not np.array_equal(weights[0], weights[-1]):
-        return False
-    difference = np.abs(cp[0] - cp[-1])
-    if not difference.any():
-        return True
-    motion = np.ptp(cp, axis=0)
-    return bool(np.all(difference <= 8. * np.finfo(float).eps * motion)
-                and np.max(np.linalg.norm(difference, axis=1)) <= atol)
 
 
 @dataclass

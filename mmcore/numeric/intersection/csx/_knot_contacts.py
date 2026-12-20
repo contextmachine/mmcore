@@ -11,6 +11,7 @@ from mmcore.numeric.intersection._adapter_status import (
     remaining_allowances,
 )
 from mmcore.numeric.intersection._parameter_mapping import affine_parameters, map_isolated
+from mmcore.numeric.intersection._span_pairs import axis_closed
 from mmcore.numeric.intersection._root_box_certificate import (
     exact_residual_value,
     jacobian_is_injective,
@@ -24,7 +25,7 @@ from mmcore.numeric.intersection.csx._bez_csx4 import (
 )
 
 
-def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,)):
+def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,), *, descending=False):
     bounds = _affine_residual_bounds(curve, patch, start, end, rational)
     if bounds is None:
         return False
@@ -32,13 +33,19 @@ def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,)
     if not (np.all(curve_w > 0.0) and np.all(surface_w > 0.0)):
         return False
     weights = bernstein_product_1d(curve_w, surface_w)
-    limit = np.longdouble(tol) * (weights - weight_error)
-    return bool(
-        np.all(np.isfinite(limit))
-        and np.all(limit > 0.0)
-        and all(np.any(residual[i] > error[i]) for i in off_surface)
-        and np.all(np.sum(residual + error, axis=1) <= limit)
-    )
+    lower_w = weights - weight_error
+    limit = np.longdouble(tol) * lower_w
+    if not (np.all(np.isfinite(limit)) and np.all(limit > 0.0)):
+        return False
+    if any(not np.any(residual[i] > error[i]) for i in off_surface):
+        return False
+    upper = np.hypot.reduce(residual + error, axis=1)
+    if not np.all(upper <= limit):
+        return False
+    if descending:
+        start_gap = np.hypot.reduce(np.maximum(0.0, residual[0] - error[0])) / (weights[0] + weight_error)
+        return len(upper) > 1 and upper[1] / lower_w[1] < start_gap
+    return True
 
 
 def resolve_endpoint_identity(point, curve, surface, rational):
@@ -106,9 +113,41 @@ def _redundant_cut_contact(contact, left, right, sources, knots, rational, tol):
     return True
 
 
+def _descends_to_root(contact, root, sources, knots, surface, rational, tol):
+    if contact['t'] == root['t']:
+        return False
+    target = root['_local_parameter_payload']
+    current = contact['_local_parameter_payload']
+    box = target['parameter_bounds']
+    at_cut = False
+    anchor = []
+    for axis, key in enumerate(('t', 'u', 'v')):
+        lo, hi = box[axis]
+        value = contact[key]
+        old = current['parameter_bounds'][axis]
+        vector, order = knots[axis]
+        low, high = vector[order - 1], vector[-order]
+        if value in (low, high) and axis and axis_closed(surface, axis - 1, tol):
+            if not lo <= value <= hi:
+                value = high if value == low else low
+            at_cut = True
+        elif value in (lo, hi) and low < value < high:
+            if np.count_nonzero(vector == value) >= order:
+                return False
+            at_cut = True
+        elif old != box[axis]:
+            return False
+        if not lo <= value <= hi:
+            return False
+        anchor.append((value - lo) / (hi - lo))
+    return at_cut and _path_in_tolerance(
+        *sources[box], anchor, target['local_parameters'], rational, tol, descending=True
+    )
+
+
 def remove_redundant_cut_contacts(entries, curve, surface, sources, rational, tol):
     roots = sorted((p for p in entries if p.get('certification') != 'tolerance'), key=lambda p: p['t'])
-    if len(roots) < 2 or len(roots) == len(entries):
+    if not roots or len(roots) == len(entries):
         return entries
     times = [point['t'] for point in roots]
     knots = (
@@ -124,6 +163,11 @@ def remove_redundant_cut_contacts(entries, curve, surface, sources, rational, to
                 0 < i < len(roots)
                 and point['t'] < times[i]
                 and _redundant_cut_contact(point, roots[i - 1], roots[i], sources, knots, rational, tol)
+            ):
+                continue
+            if any(
+                _descends_to_root(point, root, sources, knots, surface, rational, tol)
+                for root in roots[max(0, i - 1) : i + 1]
             ):
                 continue
         keep.append(point)

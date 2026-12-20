@@ -503,7 +503,7 @@ def nurbs_csx(
                 rational, tol, status, return_status, kwargs.get('max_depth'))
     raw_isolated = reject_parameter_aliases(
         raw_isolated, ('t', 'u', 'v'), status, 'nurbs_csx assembly', return_status)
-    if (status['complete'] and len(sources) > 1 and len(raw_isolated) >= 3
+    if (status['complete'] and len(raw_isolated) >= 2
             and kwargs.get('tolerance_tier', True)):
         raw_isolated = _knot_contacts.remove_redundant_cut_contacts(
             raw_isolated, curve, surface, sources, rational, tol)

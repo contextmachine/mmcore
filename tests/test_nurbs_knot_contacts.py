@@ -115,3 +115,22 @@ def test_knot_recheck_cannot_overdraw_the_shared_budget():
     assert not limited['complete'] and limited['budget_exhausted']
     with pytest.raises(RuntimeError):
         nurbs_csx(curve, plane, tol=1e-6, max_cells=limit, return_status=False)
+
+
+@pytest.mark.parametrize('on_surface', [False, True])
+def test_one_transverse_root_close_to_a_knot_has_no_extra_contact(on_surface):
+    curve = _graph(.002 * Polynomial([-.4996, 1.]), [] if on_surface else [.5])
+    hit, = _points(curve, _plane(on_surface))
+    assert hit['t'] == pytest.approx(.4996, abs=1.e-10)
+    assert hit.get('certification') != 'tolerance'
+
+
+def test_one_root_does_not_absorb_a_separate_minimum_at_a_knot():
+    graph = .01 * Polynomial([-.2, 1.]) * _X**2 + 5.e-7
+    assert graph(.35) > 1.e-6
+    roots = _points(_graph(graph, [.5]), _plane())
+    assert len(roots) == 2
+    assert roots[0]['t'] < .2
+    assert roots[1]['t'] == pytest.approx(.5)
+    assert roots[1]['certification'] == 'tolerance'
+    assert roots[1]['d_min'] == pytest.approx(5.e-7)

@@ -218,3 +218,18 @@ def test_tangential_departures_preserve_joined_edge_overlap_in_budget(direction,
     assert span['v_range'] == pytest.approx((.25, .75)[::direction])
     assert len(span['joined_local_certificates']) == 1
     _assert_ends_on_both_operands(curve, surface, overlaps, tolerance)
+
+
+@pytest.mark.parametrize('slope', [.01, .05])
+def test_tolerance_witness_on_a_closed_seam_does_not_duplicate_a_crossing(slope):
+    def point(t):
+        return 1. + slope*t + .0007, .2*t, 0.
+
+    curve = _line(point(-.5), point(.5))
+    roots, spans, status = nurbs_csx(curve, _cylinder(), tol=ATOL)
+    assert status['complete'] and not spans
+    offset = 1.0007
+    expected = np.roots([slope**2 + .2**2, 2.*slope*offset, offset**2 - 1.]) + .5
+    parameters = sorted(t for t in expected if 0. <= t <= 1.)
+    np.testing.assert_allclose([r['t'] for r in roots], parameters, atol=1e-10, rtol=0.)
+    assert all(r.get('certification') != 'tolerance' for r in roots)
