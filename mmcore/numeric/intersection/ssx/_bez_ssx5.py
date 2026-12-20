@@ -1,21 +1,8 @@
 """Bezier surface-surface intersection v5.
-
-Combines three approaches:
-1. Sq-dist Bernstein net for Lipschitz pruning (from CCX/CSX v4)
-2. TΨᵢ monotonicity criterion for loop-absence certification (Cheng et al. 2023)
-3. Domain decomposition at boundary crossing points (Krishnan & Manocha 1997)
-4. Deflation for tangential (C₂) cases (Cheng et al. 2023)
-
-Architecture:
-  Level 1: Pruning (AABB + sq-dist Lipschitz)
-  Level 2: Boundary analysis (8 CSX problems on faces of [0,1]⁴)
-  Level 3: Monotonicity classification (TΨᵢ sign-definiteness)
-  Level 4a: Domain decomposition + tracing (monotonic cells)
-  Level 4b: Deflation (tangent cells)
-  Level 5: Output assembly (merge/close/prune)
 """
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import product
@@ -31,16 +18,16 @@ from mmcore.numeric._bezier_common import (
     geometry_collapsed,
 )
 from mmcore.numeric.intersection._sq_dist_classify import (
-    _check_min_of_net, _check_lipschitz, _weight_max_product,
+    _check_min_of_net, _weight_max_product,
 )
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx
 from mmcore.numeric.intersection.csx._hybrid import CSXContext
-from mmcore.numeric.intersection._deflate import minors_Tpsi_from_control_nets
+from mmcore.numeric.intersection.ssx._ssx5_singular import polynomial_minors
+from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, regular_correct, regular_tangent
 from mmcore.numeric._aabb import aabb, aabb_intersect
 
 from mmcore.numeric.intersection.ssx._ssx_substrate import (
     SSXBranch, SSXPoint,
-    _append_unique_point,
     GaussMapBern,
     separate_gauss_maps,
     _trust_gjk,
@@ -314,11 +301,7 @@ def _try_isoline_intersection(first, second, atol, budget):
     """Use planar, spherical, or one-variable reductions when available."""
     from mmcore.numeric.intersection.ssx._ssx_isolines import try_isoline_ssx, try_plane_coincidence
     from mmcore.numeric.intersection.ssx._ssx_matched_isolines import try_matched_isoline_ssx
-    from mmcore.numeric.intersection.ssx._ssx5_overlap import try_planar_intersection
     from mmcore.numeric.intersection.ssx._ssx_spherical_overlap import try_spherical_overlap
-    result = try_planar_intersection(first, second, atol, budget)
-    if result is not None or budget.exhausted:
-        return result
     result = try_spherical_overlap(first, second, atol, budget)
     if result is not None or budget.exhausted:
         return result
@@ -337,7 +320,6 @@ def _prune_ssx_cell(S1_h, S2_h, atol, rational=True, F=None):
     Checks:
     1. AABB non-overlap (Euclidean control points)
     2. Min-of-net on 4-variate sq-dist Bernstein net
-    3. Lipschitz tightening on sq-dist net
     """
     # AABB check on Euclidean control points
     _, S1w = extract_weights(S1_h, rational=rational)
@@ -355,12 +337,7 @@ def _prune_ssx_cell(S1_h, S2_h, atol, rational=True, F=None):
     sw2 = S2w.ravel()
     w_scale = _weight_max_product(sw1, sw2)
 
-    if _check_min_of_net(F, atol, w_scale):
-        return True
-    if _check_lipschitz(F, atol, w_scale):
-        return True
-
-    return False
+    return _check_min_of_net(F, atol, w_scale)
 
 
 def _aabb_disjoint(S1_h, S2_h, atol):
@@ -451,14 +428,6 @@ def _invert_point_on_surface(S_h, P, rational=True, grid=4, iters=12):
         if float(np.linalg.norm(step)) < 1e-14:
             break
     return u, v
-
-
-def _has_pinched_boundary(surface_h, atol):
-    for edge in (surface_h[0], surface_h[-1], surface_h[:, 0], surface_h[:, -1]):
-        points = edge[:, :3] / edge[:, 3:]
-        if np.max(np.linalg.norm(points - points[0], axis=1)) <= atol:
-            return True
-    return False
 
 
 def _curve_geometry_collapsed(C, rational=True) -> bool:
@@ -651,7 +620,8 @@ def _canonicalize_collapsed_fiber_params(
 
 
 def _find_ssx_boundary_zeros(
-        S1_h, S2_h, atol, rational=True, csx_fn=None, fiber_sink=None):
+        S1_h, S2_h, atol, rational=True, csx_fn=None, fiber_sink=None, boundary_box=None,
+        observations=None):
     """Find all intersection points and overlaps on the boundary of [0,1]⁴.
 
     Returns (crossings, overlaps).
@@ -663,8 +633,19 @@ def _find_ssx_boundary_zeros(
     if fiber_sink is None:
         fiber_sink = []
 
+    if rational:
+        from mmcore.numeric.intersection.ssx._ssx_support import collapsed_edges
+        collapsed = (collapsed_edges(S1_h, atol), collapsed_edges(S2_h, atol))
+
     def _process_face(iso, other_surf, axis, side, owner_is_s1):
-        result = csx_fn(iso, other_surf, atol=atol, rational=rational)
+        if boundary_box is not None:
+            lo, hi = boundary_box[axis if owner_is_s1 else axis + 2]
+            if not lo <= side <= hi:
+                return
+        query = iso
+        if rational and (axis, side) in collapsed[0 if owner_is_s1 else 1]:
+            query = np.broadcast_to(iso[:1], iso.shape).copy()
+        result = csx_fn(query, other_surf, atol=atol, rational=rational)
 
         # A collapsed owner edge produces a positive-dimensional CSX
         # parameter fiber instead of isolated roots. Preserve one typed,
@@ -829,20 +810,16 @@ def _find_ssx_boundary_zeros(
             crossings.append(BoundaryPoint(stuv=stuv_e, xyz=xyz_e, face=(face_id, side),
                                            tangent_raw=tang_e))
 
-    # Faces from S1 boundaries
-    for s1_axis in (0, 1):
-        for side in (0, 1):
-            iso = S1_h[0 if side == 0 else -1, :, :] if s1_axis == 0 \
-                else S1_h[:, 0 if side == 0 else -1, :]
-            _process_face(iso, S2_h, s1_axis, side, owner_is_s1=True)
+    faces = list(product((0, 1), repeat=3))
+    if rational:
+        faces.sort(key=lambda face: face[1:] not in collapsed[face[0]])
+    for owner, axis, side in faces:
+        own, other = (S1_h, S2_h) if owner == 0 else (S2_h, S1_h)
+        iso = own[-side] if axis == 0 else own[:, -side]
+        _process_face(iso, other, axis, side, owner_is_s1=owner == 0)
 
-    # Faces from S2 boundaries
-    for s2_axis in (0, 1):
-        for side in (0, 1):
-            iso = S2_h[0 if side == 0 else -1, :, :] if s2_axis == 0 \
-                else S2_h[:, 0 if side == 0 else -1, :]
-            _process_face(iso, S1_h, s2_axis, side, owner_is_s1=False)
-
+    if observations is not None:
+        observations.extend(crossings)
     crossings = _dedup_crossings(crossings, atol)
     overlaps = _dedup_overlaps(overlaps, atol)
 
@@ -918,7 +895,6 @@ def _dedup_overlaps(overlaps, atol):
 # ---------------------------------------------------------------------------
 
 def _tpsi_to_numpy(T):
-    """Convert TΨᵢ from nested list (as returned by minors_Tpsi_from_control_nets) to numpy array."""
     return np.asarray(T, dtype=np.float64)
 
 
@@ -946,88 +922,18 @@ def _check_monotonicity(T1, T2, T3, T4):
 
 def _check_tangency(
         T1, T2, T3, T4, S1, S2, box, *, rational=False, atol=1e-8):
-    """Check if TΨ=0 has a simultaneous solution in the box.
-
-    Uses the Krawczyk interval-Newton operator from _deflate.py to certify
-    whether the 4-equation system {T1=0, T2=0, T3=0, T4=0} has a root.
-
-    Returns
-    -------
-    True if tangency is confirmed (root certified or witness found),
-    False if no tangent point exists in the box.
-    None if undetermined (Krawczyk couldn't decide).
-    """
-    # The interval-capable DeflatedSystem below historically accepted
-    # Euclidean polynomial control nets.  For genuinely rational surfaces,
-    # per-control-point P/w is the wrong surface, so use the exact float
-    # quotient evaluator.  Failure remains inconclusive (sound fall-through
-    # to subdivision); only a converged zero returns True.
-    if rational:
-        try:
-            from mmcore.numeric.intersection.ssx._ssx5_singular import (
-                hull_excludes_zero)
-            if any(hull_excludes_zero(np.asarray(T, dtype=np.float64))
-                   for T in (T1, T2, T3, T4)):
-                return None
-            gn, _ = _delta_float_gn(
-                T1, T2, T3, T4, S1, S2, rational=True, atol=atol)
-            mid = np.array([0.5 * (lo + hi) for lo, hi in box],
-                           dtype=np.float64)
-            return True if gn(mid) is not None else None
-        except (np.linalg.LinAlgError, FloatingPointError):
-            return None
-
-    from mmcore.numeric.bern import bern_eval as _bern_eval
-    from mmcore.numeric.ndinterval import interval as iv_interval, get_iarray
-    from mmcore.numeric.intersection._deflate import (
-        DeflatedSystem, build_square_from_subset, isolate_roots_krawczyk,
-        gauss_newton_witness, _box_from_any,
-    )
-
+    from mmcore.numeric.intersection.ssx._ssx5_singular import hull_excludes_zero
+    if any(hull_excludes_zero(t) for t in (T1, T2, T3, T4)):
+        return None
+    if not rational:
+        S1 = np.concatenate([S1, np.ones(S1.shape[:2] + (1,))], axis=2)
+        S2 = np.concatenate([S2, np.ones(S2.shape[:2] + (1,))], axis=2)
     try:
-        # Convert control nets to interval arrays
-        P1_iv = get_iarray(S1, S1)
-        P2_iv = get_iarray(S2, S2)
-        T1i = np.asarray(T1, dtype=iv_interval)
-        T2i = np.asarray(T2, dtype=iv_interval)
-        T3i = np.asarray(T3, dtype=iv_interval)
-        T4i = np.asarray(T4, dtype=iv_interval)
-
-        B_iv = tuple(iv_interval(lo, hi) for lo, hi in box)
-
-        sys = DeflatedSystem(
-            P1=P1_iv, P2=P2_iv, T=(T1i, T2i, T3i, T4i),
-            bern_eval=_bern_eval, interval_ctor=iv_interval,
-        )
-
-        Bf = _box_from_any(B_iv)
-
-        # Quick interval range check: if any TΨᵢ excludes 0 on the box,
-        # design §6 step 3 says treat as None at this point — coef-hull
-        # monotonicity (§1.2) is looser than polynomial-range interval,
-        # so the test *can* fire in practice even after cheap certificates
-        # failed. Functionally equivalent to False here (both fall through
-        # to subdivision), but None matches the design's wording.
-        T_box = sys.T_box(Bf)
-        for Ti_range in T_box:
-            lo, hi = Ti_range
-            if lo > 0 or hi < 0:
-                return None
-
-        # Quick Gauss-Newton witness (few iterations — fast rejection for non-tangent)
-        ok, xw, fn = gauss_newton_witness(sys, Bf, tol_f=1e-8, max_iter=8)
-        if ok:
-            return True  # Found a tangent point
-
-        # If Gauss-Newton didn't converge but residual is very large,
-        # it's clearly not tangent — no need for expensive Krawczyk
-        if fn > 1.0:
-            return False
-
-        return None  # Undetermined — let domain decomposition handle it
-
-    except Exception:
-        return None  # Undetermined due to error
+        gn, _ = _delta_float_gn(T1, T2, T3, T4, S1, S2, rational=True, atol=atol)
+        mid = np.array([0.5 * (lo + hi) for lo, hi in box], dtype=np.float64)
+        return True if gn(mid) is not None else None
+    except (np.linalg.LinAlgError, FloatingPointError):
+        return None
 
 
 def _tangency_witness(cell, atol, *, enumerate_all=True):
@@ -1047,13 +953,6 @@ def _tangency_witness(cell, atol, *, enumerate_all=True):
     ptol-spaced samples of the curve (measured: 2.28 s for 69 samples on
     the crossed-saddles top cell vs ~150 ms for the entire case).
 
-    Mirrors `_check_tangency`'s DeflatedSystem construction exactly (same
-    interval nets, same local box) but runs the witness tighter
-    (tol_f=1e-10, max_iter=24): `_check_tangency` only needs a fast
-    yes/no, these points are EMITTED as typed singularities' coordinates.
-    Kept separate so `_check_tangency`'s ternary contract (and the
-    diagnostic scripts that monkeypatch it) stay untouched.
-
     Enumeration: one cell can hold SEVERAL isolated tangencies (e.g.
     z = 16·((s-0.45)(s-0.9))² + (2t-1)² touches z=0 twice, both touches in
     the crossing-less TOP cell). A single center start converges into one
@@ -1071,7 +970,7 @@ def _tangency_witness(cell, atol, *, enumerate_all=True):
     across coverage cases 5–11 and the legacy tangential case).
     """
     from mmcore.numeric.intersection.ssx._ssx5_singular import (
-        BoxNet, psi_vector_net, solve_zero_dim,
+        BoxNet, VectorBoxNet, psi_vector_net, solve_zero_dim,
     )
     from mmcore.nurbs._nurbs_param_tol import bez_surface_param_tolerance
     try:
@@ -1100,7 +999,7 @@ def _tangency_witness(cell, atol, *, enumerate_all=True):
             ptol = np.maximum(
                 np.array([float(ps), float(pt), float(pu), float(pv)]), 1e-9)
             G = psi_vector_net(cell.g1.surface, cell.g2.surface)
-            nets = [BoxNet(G[..., k:k + 1], axes=(0, 1, 2, 3)) for k in range(3)]
+            nets = [VectorBoxNet(G, axes=(0, 1, 2, 3))]
             nets += [BoxNet(np.asarray(T, dtype=np.float64)[..., None],
                             axes=(0, 1, 2, 3))
                      for T in (cell.T1, cell.T2, cell.T3, cell.T4)]
@@ -1405,54 +1304,8 @@ def _normals_degenerate_at(S1h, S2h, x4) -> bool:
 
 def _delta_float_gn(
         T1, T2, T3, T4, S1, S2, *, rational=False, atol=1e-8):
-    """Plain-float Gauss-Newton factory on Δ = {Ψ(3), TΨ1..4} over a cell's
-    LOCAL [0,1]⁴, from its surface control nets and T tensors.
-
-    With ``rational=True``, ``S1``/``S2`` are homogeneous nets and every
-    Ψ/Jacobian evaluation uses the true quotient surfaces.  Per-control-point
-    dehomogenization is not a Bezier representation of a non-uniformly
-    weighted rational surface (ledger L26; case 14 missed the true generator
-    by 240-640·atol on that false polynomial pair).
-
-    Same control flow and acceptance ladder as _deflate.gauss_newton_witness
-    (tol_f=1e-10 convergence; step < 1e-12 or max_iter=24 accept at
-    fnorm < 1e-8; full-box [0,1]^4 clamp) but evaluated via per-axis
-    Bernstein basis rows contracted against a stacked T net and
-    eval_surface_d1 for the Ψ rows, instead of the generic interval-capable
-    evaluator — ~0.1 ms per start vs ~40 ms (the plan's Risk-7 note:
-    "plain-float GN in the enumeration's Newton callback"; measured 77% of
-    the blind-band repro's runtime on the generic path).
-
-    The four T nets are degree-elevated to one common shape and stacked
-    (trailing dim 4): the GN then needs 5 einsums per Jacobian instead of
-    20 (elevation coefficients are convex combinations of the originals,
-    so the represented polynomials are identical; consumers using Tstack
-    for hull tests only tighten).
-
-    NOTE the 1e-8 stall acceptance bounds how deep a sub-tolerance valley
-    this GN can REJECT: the TΨ=0, Ψ≠0 trap sheet of a touch-plus-loop
-    valley has ‖Δ‖ = |Ψ| = eps²/4, distinguishable from a true root down
-    to eps ≈ 2e-4 — below that the whole feature is sub-7·atol anyway.
-
-    Returns `(gn, Tstack)`; `gn(x0) -> Optional[(4,) local root]`.
-    Raises np.linalg.LinAlgError / FloatingPointError like the evaluators
-    it wraps — callers keep their own numerical-failure policy.
-    """
     from math import comb as _comb
     _Tnets = [np.asarray(T, dtype=np.float64) for T in (T1, T2, T3, T4)]
-    _ONE1 = np.ones(1)
-    _ZERO1 = np.zeros(1)
-    _ES = "i,j,k,l,ijklm->m"
-    _binoms: dict = {}
-
-    def _bin(n):
-        r = _binoms.get(n)
-        if r is None:
-            r = np.array([_comb(n, i) for i in range(n + 1)],
-                         dtype=np.float64)
-            _binoms[n] = r
-        return r
-
     def _elev_mat(n, m):
         # Bernstein degree elevation n -> m (m > n):
         # c'_i = sum_j E[i, j] c_j, E[i, j] = C(n,j)*C(m-n,i-j)/C(m,i)
@@ -1493,30 +1346,12 @@ def _delta_float_gn(
         _psi_scale = 1.0
     _physical_tol = max(0.0, float(atol))
 
-    def _basis_pair(n, xval):
-        # Bernstein basis row B_{i,n}(x) and its derivative row
-        # B'_{i,n} = n * (B_{i-1,n-1} - B_{i,n-1}).
-        if n == 0:
-            return _ONE1, _ZERO1
-        i = np.arange(n + 1)
-        b = _bin(n) * xval ** i * (1.0 - xval) ** (n - i)
-        j = np.arange(n)
-        bl = _bin(n - 1) * xval ** j * (1.0 - xval) ** (n - 1 - j)
-        d = np.empty(n + 1)
-        d[0] = -n * bl[0]
-        d[n] = n * bl[n - 1]
-        if n > 1:
-            d[1:n] = n * (bl[:n - 1] - bl[1:])
-        return b, d
-
     def _delta_F(x):
         p1 = eval_surface(S1, x[0], x[1], rational=rational)
         p2 = eval_surface(S2, x[2], x[3], rational=rational)
-        bb = [_basis_pair(_degs[ax], x[ax])[0] for ax in range(4)]
         F = np.empty(7)
         F[:3] = (p1 - p2) / _psi_scale
-        F[3:] = (np.einsum(
-            _ES, bb[0], bb[1], bb[2], bb[3], Tstack) / _Tscale)
+        F[3:] = evaluate4(Tstack, np.asarray(x, dtype=float))[0] / _Tscale
         return F
 
     def _delta_F_J(x):
@@ -1524,8 +1359,6 @@ def _delta_float_gn(
             S1, x[0], x[1], rational=rational)
         p2, du2, dv2 = eval_surface_d1(
             S2, x[2], x[3], rational=rational)
-        pairs = [_basis_pair(_degs[ax], x[ax]) for ax in range(4)]
-        bb = [p[0] for p in pairs]
         F = np.empty(7)
         J = np.zeros((7, 4))
         F[:3] = (p1 - p2) / _psi_scale
@@ -1533,13 +1366,9 @@ def _delta_float_gn(
             du1 / _psi_scale, dv1 / _psi_scale,
             -du2 / _psi_scale, -dv2 / _psi_scale,
         )
-        F[3:] = (np.einsum(
-            _ES, bb[0], bb[1], bb[2], bb[3], Tstack) / _Tscale)
-        for ax in range(4):
-            rows = [pairs[q][1] if q == ax else bb[q] for q in range(4)]
-            J[3:, ax] = (np.einsum(
-                _ES, rows[0], rows[1], rows[2], rows[3], Tstack)
-                / _Tscale)
+        values = evaluate4(Tstack, x, True) / _Tscale
+        F[3:] = values[0]
+        J[3:] = values[1:].T
         return F, J
 
     def gn(x0):
@@ -1572,6 +1401,8 @@ def _delta_float_gn(
                     fnorm_prev = fnorm_n
                     break
                 alpha *= 0.5
+            else:
+                break
         F_final = _delta_F(x)
         return (x if float(np.linalg.norm(F_final)) < 1e-8
                 and _physical_psi_residual(x) <= _physical_tol
@@ -1946,9 +1777,7 @@ def _point_on_branch_both_guards(pxyz, pstuv, poly_xyz, poly_stuv,
     not 4D identity). True iff SOME polyline location is close to the point
     in BOTH spaces:
 
-    - xyz: point-to-segment distance <= 4*atol (the branch polyline is a
-      chorded approximation — on-curve points sit up to the 2*atol sagitta
-      off it), AND
+    - xyz: point-to-segment distance <= 4*atol, AND
     - stuv: per-axis |pstuv - stuv interpolated at that SAME segment
       location| <= 2*unify_tol (= 8*ptol/axis: the witness and the traced
       samples are each ~ptol-accurate, and the polyline's stuv chord
@@ -2026,6 +1855,10 @@ def _ssx_tangent_4d(S1, S2, s, t, u, v, rational=True, direction_hint=None):
 
     Returns (tangent_4d, pt1, pt2) or (None, pt1, pt2) if degenerate.
     """
+    if rational and direction_hint is not None:
+        result = regular_tangent(S1, S2, s, t, u, v)
+        if result is not None:
+            return result
     pt1, du1, dv1 = eval_surface_d1(S1, s, t, rational=rational)
     pt2, du2, dv2 = eval_surface_d1(S2, u, v, rational=rational)
 
@@ -2085,6 +1918,10 @@ def _ssx_correct(S1, S2, s, t, u, v, rational=True, max_iter=32, tol=1e-14):
     so callers should require `residual < atol * sin_ang` (with a floor)
     to avoid such false positives.
     """
+    if rational:
+        corrected = regular_correct(S1, S2, s, t, u, v, max_iter, tol)
+        if corrected is not None:
+            return corrected
     for _ in range(max_iter):
         pt1, du1, dv1 = eval_surface_d1(S1, s, t, rational=rational)
         pt2, du2, dv2 = eval_surface_d1(S2, u, v, rational=rational)
@@ -2154,22 +1991,6 @@ def _strict_ssx_root_tol(S1, S2, rational=True):
                1e-12 * scale)
 
 
-# The canonical frame applies ONLY outside this joint-coordinate-magnitude
-# band (2026-07-21 amendment, measured): inside it the engine's absolute
-# envelopes are already correct — all 115 singular-suite fixtures (native
-# magnitudes 1..362, the failing class at <= 12.6) pass bit-for-bit on the
-# identity frame — while re-framing in-window models regresses 4 singular
-# fixtures: the mantissa-exact down-scale (k=4..16) crosses the singular
-# tier's absolute thresholds (tol_f=1e-8/1e-10, |F|<1e-11 accepts), and a
-# centering subtract's ~1-ulp rounding destroys exact degenerate structure
-# (a non-dyadic center broke the exact cusp line).  The trace-certificate
-# defect this frame exists to fix is measured only at magnitudes >= ~71
-# (case 6 recentered) — so normalize from 2**5 up, and from 2**-5 down
-# (mirror bound; scaling tiny models up is mantissa-exact).  Sub-band
-# centering still rounds ~1 ulp when the center is non-dyadic and no
-# fixture exercises magnitudes below 2**-5 — P1b tracks that gap too.
-# Making the singular tier itself scale-invariant is the P1b follow-up
-# (docs/superpowers/issues/2026-07-21-ssx5-p1b-singular-tier-scale-invariance.md).
 # How far a single march may wander inside a cell's LOCAL unit parameter
 # box before it is pathological rather than merely long, measured in box
 # diameters.  Dimensionless and parameter-space: it scales with nothing, and
@@ -2190,13 +2011,6 @@ _MARCH_PROGRESS_RATIO = 8.0
 
 # Dimensionless factor converting an estimated chord SAGITTA into
 # the slack a containment predicate must grant a polyline that carries it.
-# A chord is not the curve: the marcher may leave a sagitta of up
-# to `sag_tol = 2*atol`, so any predicate measuring a chord against the
-# curve is measuring discretization and must price it. This is not a
-# tolerance — it multiplies an operand measured from the geometry, so a
-# finely sampled polyline keeps a tight bar and only a coarse one earns a
-# loose one.
-#
 # CONTAINMENT: the duplicate test measures samples that lie ON the curve
 # against a KEEPER'S POLYLINE, so the gap it sees is the keeper's sagitta
 # (measured 9.602e-4 observed vs 9.620e-4 true — they agree). The factor
@@ -2232,22 +2046,7 @@ _NORM_TARGET_MAG = 8.0
 
 
 def _ssx_normalization_context(S1, S2, rational=True):
-    """Canonical-frame context (c, k) for the whole-call preamble.
-
-    P1 invariance (2026-07-21 design + windowed + target-band
-    amendments): every absolute roundoff envelope in this module (the
-    strict Psi-zero certificates, the 1e-14 corrector stops) is correct
-    only for coordinates inside the proven magnitude band.  Models inside
-    `_NORM_IDENTITY_WINDOW` keep the identity frame (bit-for-bit legacy
-    arithmetic).  Models outside it are jointly centered at the two nets'
-    Cartesian AABB midpoint and scaled by a power of two chosen so the
-    post-center magnitude (half the largest AABB diagonal) lands near
-    `_NORM_TARGET_MAG` — see the band note above for why both halves are
-    load-bearing.  The power-of-2 snap keeps the scale mantissa-exact;
-    only the one-time centering multiply-subtract rounds.  Degenerate
-    input (zero/non-finite weight, non-finite point, zero extent) falls
-    back to the identity frame: the pipeline behaves exactly as before P1.
-    """
+    """Canonical-frame context (c, k) for the whole-call preamble."""
     identity = (np.zeros(3, dtype=np.float64), 1.0)
     corners = []
     for S in (S1, S2):
@@ -2264,11 +2063,12 @@ def _ssx_normalization_context(S1, S2, rational=True):
         corners.append(pts.reshape(-1, 3))
     pts = np.vstack(corners)
     mag = float(np.max(np.abs(pts)))
-    if _NORM_IDENTITY_WINDOW[0] <= mag <= _NORM_IDENTITY_WINDOW[1]:
-        return identity
     lo = pts.min(axis=0)
     hi = pts.max(axis=0)
     diag = float(np.linalg.norm(hi - lo))
+    if (_NORM_IDENTITY_WINDOW[0] <= mag <= _NORM_IDENTITY_WINDOW[1]
+            and diag >= _NORM_IDENTITY_WINDOW[0] and diag * _NORM_TARGET_MAG >= mag):
+        return identity
     if not np.isfinite(diag) or diag <= 0.0:
         return identity
     c = 0.5 * (lo + hi)
@@ -2377,7 +2177,7 @@ def _march_intersection_curve(
     xyz_pts = [xyz_start]
 
     if sag_tol is None:
-        sag_tol = 2.0 * atol
+        sag_tol = .875 * atol
     if h_max is None:
         h_max = max(0.05 * _local_diag(S1, rational=rational), 4.0 * atol)
     h = 0.25 * h_max
@@ -2702,7 +2502,8 @@ def _promote_transversal_boundary_fiber_pair(
 
 
 def _ssx_correct_fixed_multiplicity(
-        S1, S2, stuv_init, fixed_axis, fixed_value, *, rational, max_iter):
+        S1, S2, stuv_init, fixed_axis, fixed_value, *, rational, max_iter,
+        require_convergence=False):
     """High-precision Newton fallback for a multiple boundary root.
 
     With one parameter fixed, ``Psi=0`` is a square 3-by-3 system.  The
@@ -2712,13 +2513,13 @@ def _ssx_correct_fixed_multiplicity(
     Decimal Bernstein evaluation plus pivoted square Newton retains the
     small *correlated* residual/Jacobian ratio (``q**d / (d*q**(d-1))``)
     without relaxing any residual certificate.  Every loop is statically
-    bounded and line-searched, and failure simply returns the best input so
-    callers can reject it with their existing strict residual gate.
-
-    This is deliberately a rare fallback, invoked only when the float64
-    square Jacobian is numerically rank deficient.
+    bounded and line-searched. For a regular graph, the caller requires a
+    converged parameter correction as well as a strict residual. Measure
+    progress in the current Jacobian's coordinates if the ordinary residual
+    norm stalls at a poorly conditioned station.
     """
     from decimal import Decimal, localcontext
+    from functools import lru_cache
 
     S1a = np.asarray(S1, dtype=np.float64)
     S2a = np.asarray(S2, dtype=np.float64)
@@ -2735,9 +2536,12 @@ def _ssx_correct_fixed_multiplicity(
         def _dec(value):
             return Decimal.from_float(float(value))
 
+        @lru_cache(maxsize=16)
         def _basis_pair(n, x):
             if n == 0:
                 return [one], [zero]
+            if n == 1:
+                return [one - x, x], [-one, one]
             def _pow(value, exponent):
                 return one if exponent == 0 else value ** exponent
 
@@ -2822,12 +2626,14 @@ def _ssx_correct_fixed_multiplicity(
         free = [i for i in range(4) if i != fixed_axis]
         limit = min(160, max(1, int(max_iter)))
 
+        converged = False
+        p1, du1, dv1 = _surface_d1(S1, x[0], x[1])
+        p2, du2, dv2 = _surface_d1(S2, x[2], x[3])
         for _ in range(limit):
-            p1, du1, dv1 = _surface_d1(S1, x[0], x[1])
-            p2, du2, dv2 = _surface_d1(S2, x[2], x[3])
             G = [p1[k] - p2[k] for k in range(3)]
             old = sum(g * g for g in G)
             if old == zero:
+                converged = True
                 break
             cols = (du1, dv1,
                     [-value for value in du2],
@@ -2838,6 +2644,9 @@ def _ssx_correct_fixed_multiplicity(
                 break
             dmax = max(abs(value) for value in delta)
             if not dmax.is_finite():
+                break
+            if require_convergence and dmax <= _dec(4. * np.finfo(float).eps):
+                converged = True
                 break
             # Stay in the local Newton basin.  Scaling preserves direction;
             # the line search below still owns monotone residual decrease.
@@ -2852,10 +2661,18 @@ def _ssx_correct_fixed_multiplicity(
                 for k, axis in enumerate(free):
                     cand[axis] = min(one, max(zero, x[axis] + step * delta[k]))
                 cand[fixed_axis] = _dec(fixed_value)
-                q1, _, _ = _surface_d1(S1, cand[0], cand[1])
-                q2, _, _ = _surface_d1(S2, cand[2], cand[3])
-                new = sum((q1[k] - q2[k]) ** 2 for k in range(3))
-                if new < old:
+                if all(float(cand[i]) == float(x[i]) for i in free):
+                    break
+                q1, a1, b1 = _surface_d1(S1, cand[0], cand[1])
+                q2, a2, b2 = _surface_d1(S2, cand[2], cand[3])
+                residual = [q1[k] - q2[k] for k in range(3)]
+                better = sum(v*v for v in residual) < old
+                if require_convergence and not better:
+                    correction = _solve3(A, residual)
+                    better = correction is not None and max(map(abs, correction)) < dmax / 2
+                if better:
+                    p1, du1, dv1 = q1, a1, b1
+                    p2, du2, dv2 = q2, a2, b2
                     x = cand
                     accepted = True
                     break
@@ -2863,6 +2680,8 @@ def _ssx_correct_fixed_multiplicity(
             if not accepted:
                 break
 
+        if require_convergence and not converged:
+            return None
         return np.array([float(value) for value in x], dtype=np.float64)
 
 
@@ -2946,6 +2765,8 @@ def _ssx_correct_fixed(S1, S2, stuv_init, fixed_axis: int, fixed_value: float,
                 cand[idx] = v
             # Re-pin the fixed axis (in case rounding drifted it).
             cand[fixed_axis] = float(fixed_value)
+            if cand == params:
+                break
             p1c, du1c, dv1c = eval_surface_d1(S1, cand[0], cand[1], rational=rational)
             p2c, du2c, dv2c = eval_surface_d1(S2, cand[2], cand[3], rational=rational)
             Gc = p1c - p2c
@@ -2982,6 +2803,18 @@ def _ssx_correct_fixed(S1, S2, stuv_init, fixed_axis: int, fixed_value: float,
     ill_conditioned = bool(
         len(svals) == 3 and svals[0] > 0.0
         and svals[-1] <= 1e-7 * svals[0])
+    if ill_conditioned and rational and fixed_value in (0., 1.) and residual > tol:
+        from mmcore.numeric.intersection.ssx._ssx_bernstein_clip import (
+            clip_residual_box, residual_coordinate_scale)
+        strict = _strict_ssx_root_tol(S1, S2, rational=True)
+        if residual > strict:
+            pair = [S1, S2]
+            index, axis = divmod(fixed_axis, 2)
+            pair[index] = np.take(pair[index], [-int(fixed_value)], axis=axis)
+            bounds, _ = clip_residual_box(*pair, source_scale=residual_coordinate_scale(S1, S2),
+                                          gap=strict, max_passes=1)
+            if bounds is None:
+                ill_conditioned = False
     if ill_conditioned:
         degree_bound = max(
             (S1.shape[0] - 1) + (S1.shape[1] - 1),
@@ -3180,7 +3013,7 @@ def _march_to_boundary(
     """
     iterations = 0
     if sag_tol is None:
-        sag_tol = 2.0 * atol
+        sag_tol = .875 * atol
     if h_max is None:
         h_max = max(0.05 * _local_diag(S1, rational=rational), 4.0 * atol)
     h = h_init if h_init is not None else 0.25 * h_max
@@ -3214,6 +3047,7 @@ def _march_to_boundary(
     t3_prev, speed = _tangent_3d(S1, current, tang_prev, rational=rational)
 
     rejects = 0
+    window = deque(maxlen=_MARCH_PROGRESS_WINDOW)
     for iter_num in range(max_points):
         iterations += 1
         step = max(min_step, min(max_step, h / max(speed, 1e-12)))
@@ -3341,6 +3175,7 @@ def _march_to_boundary(
         if np.dot(tang_new, tang_prev) < 0:
             tang_new = -tang_new
 
+        chord = float(np.linalg.norm(pt1 - xyz_pts[-1]))
         t3_new, speed_new = _tangent_3d(S1, corrected, tang_new, rational=rational)
         if t3_prev is not None and t3_new is not None:
             cos3 = float(np.clip(np.dot(t3_prev, t3_new), -1.0, 1.0))
@@ -3348,7 +3183,6 @@ def _march_to_boundary(
             # Chord-deviation rejection: sagitta ≈ chord·angle/8. If this
             # step's xyz chord deviates more than sag_tol from the curve,
             # redo it with a smaller step.
-            chord = float(np.linalg.norm(pt1 - xyz_pts[-1]))
             if chord * angle3 / 8.0 > sag_tol and h > 2.0 * h_floor:
                 rejects += 1
                 if rejects >= 25:
@@ -3395,13 +3229,10 @@ def _march_to_boundary(
         # The test is dimensionless: over a window of accepted steps a real
         # curve's net displacement is a decent fraction of the arc it spent
         # (locally it is nearly straight), while an oscillation nets ~zero.
-        if len(xyz_pts) > _MARCH_PROGRESS_WINDOW:
-            _w0 = np.asarray(xyz_pts[-1 - _MARCH_PROGRESS_WINDOW])
-            _arc = 0.0
-            for _i in range(-_MARCH_PROGRESS_WINDOW, 0):
-                _arc += float(np.linalg.norm(
-                    np.asarray(xyz_pts[_i]) - np.asarray(xyz_pts[_i - 1])))
-            _net = float(np.linalg.norm(np.asarray(xyz_pts[-1]) - _w0))
+        window.append(chord)
+        if len(window) == _MARCH_PROGRESS_WINDOW:
+            _arc = sum(window)
+            _net = float(np.linalg.norm(xyz_pts[-1] - xyz_pts[-1 - _MARCH_PROGRESS_WINDOW]))
             if _arc > 0.0 and _net * _MARCH_PROGRESS_RATIO < _arc:
                 # Not advancing: stop and report no exit, which is the truth.
                 if stats is not None:
@@ -3517,7 +3348,6 @@ def _choose_phi_equations(S1, S2, T_arrs, seed_stuv, rational, ranked=False):
     when the Ψ-validity filter fragments a Φ-marched loop).
     """
     from itertools import combinations
-    from mmcore.numeric.bern import bernstein_eval_nd, bernstein_partial_derivative_coeffs
 
     s, t, u, v = seed_stuv
     _, du1, dv1 = eval_surface_d1(S1, s, t, rational=rational)
@@ -3529,10 +3359,7 @@ def _choose_phi_equations(S1, S2, T_arrs, seed_stuv, rational, ranked=False):
 
     for ti in range(4):
         Tv = _normalize_t_net_numeric(T_arrs[ti])
-        grad = np.zeros(4)
-        for axis in range(4):
-            dT = bernstein_partial_derivative_coeffs(Tv, axis=axis)
-            grad[axis] = bernstein_eval_nd(dT, params).item()
+        grad = evaluate4(Tv, params, True)[1:, 0]
 
         if np.linalg.norm(grad) < 1e-12:
             continue  # This TΨᵢ has zero gradient at seed — skip
@@ -3557,25 +3384,20 @@ def _eval_phi(S1, S2, T_arr, psi_rows, s, t, u, v, rational):
     pt2 = eval_surface(S2, u, v, rational=rational)
     psi = pt1 - pt2  # (3,)
 
-    from mmcore.numeric.bern import bernstein_eval_nd
-    t_val = bernstein_eval_nd(T_arr, np.array([s, t, u, v])).item()
+    t_val = evaluate4(T_arr, np.array([s, t, u, v]))[0, 0]
 
     return np.array([psi[psi_rows[0]], psi[psi_rows[1]], t_val])
 
 
 def _jac_phi(S1, S2, T_arr, psi_rows, s, t, u, v, rational):
     """Compute the 3×4 Jacobian of Φ at (s,t,u,v)."""
-    from mmcore.numeric.bern import bernstein_eval_nd, bernstein_partial_derivative_coeffs
 
     _, du1, dv1 = eval_surface_d1(S1, s, t, rational=rational)
     _, du2, dv2 = eval_surface_d1(S2, u, v, rational=rational)
     J_psi = np.column_stack([du1, dv1, -du2, -dv2])  # (3, 4)
 
     params = np.array([s, t, u, v])
-    grad_t = np.zeros(4)
-    for axis in range(4):
-        dT = bernstein_partial_derivative_coeffs(T_arr, axis=axis)
-        grad_t[axis] = bernstein_eval_nd(dT, params).item()
+    grad_t = evaluate4(T_arr, params, True)[1:, 0]
 
     J = np.vstack([J_psi[list(psi_rows), :], grad_t.reshape(1, 4)])
     return J  # (3, 4)
@@ -3609,7 +3431,7 @@ def _march_phi_curve(
     xyz_pts = [xyz_start]
 
     if sag_tol is None:
-        sag_tol = 2.0 * atol
+        sag_tol = .875 * atol
     if h_max is None:
         h_max = max(0.05 * _local_diag(S1, rational=rational), 4.0 * atol)
     h = 0.25 * h_max
@@ -3852,7 +3674,7 @@ def _march_closed_from_seed(seed, correct, tangent, midcheck, atol, h_max,
                np.asarray(xyz1, dtype=np.float64)]
     current = x1
     if sag_tol is None:
-        sag_tol = 2.0 * atol
+        sag_tol = .875 * atol
     h = 0.25 * h_max
     h_floor = 1e-6 * h_max
     arm_radius = 3.0 * step0
@@ -3982,13 +3804,6 @@ def _march_psi_closed(
         return tang, d3, sp
 
     def midcheck(a4, b4, a3, b3):
-        # Half the standard sagitta budget: seeded closed loops are the
-        # inputs of every downstream duplicate-containment test (two seeds
-        # on one loop each march a full copy), and two 2·atol-sagitta
-        # samplings of a high-curvature cap sit up to ~4·atol apart —
-        # outside the 2·atol containment that is supposed to collapse
-        # them (measured: aspect-16 ellipse caps, κ≈160, copies 1.8·atol
-        # off-curve each). At 0.5·atol the copies stay ≤ 1·atol apart.
         return _mid_chord_deviates(S1h, S2h, a4, b4, a3, b3,
                                    atol, 0.5 * atol, True)
 
@@ -4504,7 +4319,7 @@ def _deflate_tangent_cell(S1, S2, T1, T2, T3, T4, box, crossings, atol,
     points: list[SSXPoint] = []
 
     if len(crossings) < 2:
-        for c in crossings:
+        for c in crossings if originals is None else originals:
             points.append(SSXPoint(stuv=c.stuv, xyz=c.xyz))
         return fragments, points
 
@@ -4985,14 +4800,33 @@ def _gauss_maps_separate(g1, g2):
 
 def _loop_free_minors(S1, S2):
     if _weight_net_uniform(S1) and _weight_net_uniform(S2):
-        return minors_Tpsi_from_control_nets(
+        return polynomial_minors(
             S1[..., :-1] / S1[..., -1:], S2[..., :-1] / S2[..., -1:])
     from mmcore.numeric.intersection.ssx._ssx5_singular import (
         minors_Tpsi_rational)
     return minors_Tpsi_rational(S1, S2)
 
 
-def _check_loop_free(g1, g2, T1=None, T2=None, T3=None, T4=None, clipped=None):
+def _regular_on_residual_box(minors, local_box, scales):
+    from mmcore.numeric.intersection.ssx._ssx5_singular import _HULL_MARGIN_K_EPS
+    from mmcore.numeric.intersection.ssx._ssx_kernels import restrict_tensor
+
+    def sign_definite(values, scale):
+        bound = _HULL_MARGIN_K_EPS * scale
+        return float(values.min()) > bound or float(values.max()) < -bound
+
+    if any(sign_definite(t, peak) for t, peak in zip(minors, scales)):
+        return True
+    if local_box is None:
+        return False
+    return any(sign_definite(restrict_tensor(t, local_box), scale)
+               for t, scale in zip(minors, scales))
+
+
+def _check_loop_free(g1, g2, T1=None, T2=None, T3=None, T4=None, clipped=None,
+                     *, regular=False):
+    if regular:
+        return True
     if T1 is not None:
         is_mono, _ = _check_monotonicity(T1, T2, T3, T4)
         if is_mono:
@@ -5073,7 +4907,7 @@ def _cell_has_unused_direction(point: BoundaryPoint, cell, direction: str) -> bo
     )
 
 
-def _cell_geometry_confined_to_point(cell, point, xyz, ptol, atol):
+def _cell_geometry_confined_to_point(cell, point, xyz, ptol, atol, jacobian=None):
     """Bound all possible paired roots by one already found CAD point.
 
     A numerical cut can leave a microscopic regular arc near a corner.
@@ -5087,7 +4921,8 @@ def _cell_geometry_confined_to_point(cell, point, xyz, ptol, atol):
     originals = getattr(cell, 'trace_surfaces', (first, second))
     scale = residual_coordinate_scale(*originals)
     bounds, stats = clip_residual_box(
-        first, second, source_scale=scale,
+        first, second, source_scale=scale, jacobian=jacobian,
+        max_passes=np.finfo(float).nmant,
         charge=_charge_hook(getattr(cell, 'work_budget', None), 'point_extent'))
     if bounds is None or not stats['valid'] or stats['denied']:
         return False
@@ -5104,6 +4939,133 @@ def _cell_geometry_confined_to_point(cell, point, xyz, ptol, atol):
         if np.max(np.linalg.norm(controls - xyz, axis=1)) + error > atol:
             return False
     return True
+
+
+@dataclass
+class _CoveredFiberPoint(SSXPoint):
+    free_axes: tuple = ()
+
+
+def _fiber_singularities(surfaces, fibers, budget, atol):
+    from mmcore.numeric.intersection.ssx._ssx_support import _incident_parameters
+
+    markers = []
+    for crossing in fibers:
+        for i, surface in enumerate(surfaces):
+            local = crossing.stuv[2*i:2*i+2]
+            for fixed, side in _incident_parameters(surface, local, atol):
+                samples = np.tile(crossing.stuv, (3, 1))
+                samples[:, 2*i+1-fixed] = (0., .5, 1.)
+                budget.append_output(markers, SSXSingularity(
+                    kind='cusp_curve', surface=i+1, stuv=samples[1].copy(),
+                    xyz=crossing.xyz.copy(), samples=samples), 'singularity')
+    return markers
+
+
+def _paired_endpoints(sources, endpoints, atol):
+    from mmcore.numeric.intersection.ssx._ssx_support import _incident_parameters
+
+    parameters = np.asarray([p.stuv for p in endpoints])
+    if not np.all((0. <= parameters) & (parameters <= 1.)):
+        return None
+    for i, surface in enumerate(sources):
+        uv = parameters[:, 2*i:2*i+2]
+        for j in (0, 1):
+            for fixed, _ in _incident_parameters(surface, uv[j], atol):
+                uv[j, 1-fixed] = uv[1-j, 1-fixed]
+    return parameters
+
+
+def _tangent_chord(cell, endpoints, fibers, atol, ptol, h_max, validated=None):
+    from mmcore.numeric.intersection.ssx._ssx_support import contact_cover
+
+    sources = cell.source_surfaces
+    if len(endpoints) != 2 or h_max <= 0.:
+        return None
+    parameters = _paired_endpoints(sources, endpoints, atol)
+    if parameters is None:
+        return None
+    for point in cell.crossings:
+        if any(np.array_equal(point.stuv, p.stuv) for p in endpoints):
+            continue
+        if not any(np.linalg.norm(point.xyz - f.xyz) <= atol
+                   and all(abs(point.stuv[a] - f.stuv[a]) <= ptol[a]
+                           for a in range(4) if a != (f.face[0] ^ 1))
+                   for f in fibers):
+            return None
+    budget = cell.work_budget
+    xyz = validated
+    if xyz is None:
+        xyz = contact_cover(sources, parameters, atol, ptol,
+                            _charge_hook(budget, 'tangent_coverage'))
+    if xyz is None:
+        return None
+    count = max(2, int(math.ceil(np.linalg.norm(xyz[1] - xyz[0]) / h_max)))
+    if not budget.charge_cells(count, 'singular_trace'):
+        return None
+    vertices = [BoundaryPoint(stuv=q, xyz=x, face=p.face, tangent_raw=None)
+                for q, x, p in zip(parameters, xyz, endpoints)]
+    return _Fragment(*vertices, np.linspace(*parameters, count+1),
+                     np.linspace(*xyz, count+1), tangential=True)
+
+
+def _regular_chord(cell, atol, step, minor_scales):
+    from mmcore.numeric.intersection.ssx._ssx_bernstein_clip import (
+        clip_residual_box, residual_coordinate_scale, restrict_source_pair)
+    from mmcore.numeric.intersection.ssx._ssx_kernels import restrict_tensor
+    from mmcore.numeric.intersection.ssx._ssx5_singular import _HULL_MARGIN_K_EPS
+    from mmcore.numeric.intersection.ssx._ssx5_overlap import _surface_chord_error
+
+    start, end = cell.crossings
+    xyz = np.asarray([start.xyz, end.xyz])
+    delta = xyz[1] - xyz[0]
+    length = float(np.linalg.norm(delta))
+    guard = _HULL_MARGIN_K_EPS * max(1., float(np.max(np.abs(xyz))))
+    if not guard < length <= min(atol, step):
+        return None
+    local = np.asarray([_global_to_local(p.stuv, cell.box) for p in (start, end)])
+    if not np.all((0. <= local) & (local <= 1.)):
+        return None
+    first, second = cell.g1.surface, cell.g2.surface
+    q = local.mean(axis=0)
+    _, ds, dt = eval_surface_d1(first, *q[:2], rational=True)
+    _, du, dv = eval_surface_d1(second, *q[2:], rational=True)
+    charge = _charge_hook(cell.work_budget, 'branch_trace_verify')
+    bounds, stats = clip_residual_box(
+        first, second, source_scale=residual_coordinate_scale(*cell.source_surfaces),
+        jacobian=np.column_stack((ds, dt, -du, -dv)), charge=charge)
+    if bounds is None or not stats['valid'] or stats['denied']:
+        return None
+    orientation = None
+    for axis, (minor, scale) in enumerate(zip((cell.T1, cell.T2, cell.T3, cell.T4), minor_scales)):
+        if not np.any((local[:, axis] == 0.) | (local[:, axis] == 1.)):
+            continue
+        if charge is not None and not charge((minor.size + 127) // 128):
+            return None
+        values = restrict_tensor(minor, bounds)
+        if values.min() > _HULL_MARGIN_K_EPS * scale:
+            sign = 1
+        elif values.max() < -_HULL_MARGIN_K_EPS * scale:
+            sign = -1
+        else:
+            return None
+        sense = (-1)**axis * sign * np.sign(local[1, axis] - local[0, axis])
+        if sense == 0. or (orientation is not None and sense != orientation):
+            return None
+        orientation = sense
+    if orientation is None or not np.all(np.any((local == 0.) | (local == 1.), axis=1)):
+        return None
+    for net in restrict_source_pair(first, second, bounds):
+        controls = (net[..., :3] / net[..., 3:]).reshape(-1, 3)
+        offsets = controls - xyz[0]
+        fraction = np.clip(offsets @ delta / (length * length), 0., 1.)
+        if not np.max(np.linalg.norm(offsets - fraction[:, None] * delta, axis=1)) + guard <= atol:
+            return None
+    for i, surface in enumerate((first, second)):
+        coords = local[:, 2*i:2*i+2]
+        if not _surface_chord_error(surface, *coords, xyz) <= atol / 2.:
+            return None
+    return _Fragment(start, end, np.asarray([start.stuv, end.stuv]), xyz)
 
 
 def _trace_cell_by_registrations(cell, atol, h_max=None):
@@ -5319,7 +5281,7 @@ def _trace_cell_by_registrations(cell, atol, h_max=None):
                for axis, sign in faces):
             return True
         return regular and _cell_geometry_confined_to_point(
-            cell, original_point, original_xyz, ptol_local, atol)
+            cell, original_point, original_xyz, ptol_local, atol, jacobian)
 
     for i, start_cx in enumerate(cell.crossings):
         if work_budget is not None and work_budget.exhausted:
@@ -5561,17 +5523,21 @@ def _trace_cell_by_registrations(cell, atol, h_max=None):
                         len(stuv_local), "branch_trace_verify")):
                 work_budget.mark_incomplete(REASON_WORK_BUDGET)
                 break
+            stuv_global = (np.asarray(cell.box)[:, 0]
+                           + np.asarray(stuv_local, dtype=float) * spans)
+            stuv_global[0] = start_cx.stuv.copy()
+            surfaces = getattr(cell, 'trace_surfaces', None)
+            if surfaces is None:
+                surfaces = cell.g1.surface, cell.g2.surface
+                coordinates = stuv_local
+            else:
+                coordinates = stuv_global
             strict_path = True
-            for q in np.asarray(stuv_local, dtype=np.float64):
-                p1 = eval_surface(
-                    cell.g1.surface, q[0], q[1], rational=True)
-                p2 = eval_surface(
-                    cell.g2.surface, q[2], q[3], rational=True)
-                _vres = float(np.linalg.norm(p1 - p2))
-                # Ledger L45: accept-if — the reject-if-greater form let a
-                # NaN vertex residual certify the path (see the boundary
-                # polish gate above for the same inversion).
-                if not (np.isfinite(_vres) and _vres <= atol):
+            for q, x in zip(coordinates, xyz_local):
+                p1 = eval_surface(surfaces[0], q[0], q[1], rational=True)
+                p2 = eval_surface(surfaces[1], q[2], q[3], rational=True)
+                if not (np.linalg.norm(p1-p2) <= atol and np.linalg.norm(p1-x) <= atol
+                        and np.linalg.norm(p2-x) <= atol):
                     strict_path = False
                     break
             if not strict_path:
@@ -5594,11 +5560,6 @@ def _trace_cell_by_registrations(cell, atol, h_max=None):
                 path_xyz - path_xyz[0][None, :], axis=1).max())
             if disp_xyz <= atol:
                 continue
-
-            stuv_global = np.empty((len(stuv_local), 4), dtype=np.float64)
-            for j in range(len(stuv_local)):
-                stuv_global[j] = _local_to_global(stuv_local[j], cell.box)
-            stuv_global[0] = start_cx.stuv.copy()
 
             # This tracer is called only after the cell's loop-absence
             # check. Returning to the same paired boundary event therefore
@@ -5674,6 +5635,11 @@ def _trace_cell_by_registrations(cell, atol, h_max=None):
                     and (matched_j is not None or exit_info is not None)):
                 break     # substantial fragment, honest exit — done
 
+        if (len(cell.crossings) == 1 and candidates
+                and all(c[3] is None and c[4] is None for c in candidates)
+                and _clipped_corner(start_local)):
+            points.append(SSXPoint(stuv=start_cx.stuv, xyz=start_cx.xyz))
+            continue
         if candidates:
             # Prefer a complete boundary-to-boundary attempt over an
             # unfinished prefix, even when the latter travelled farther.
@@ -5982,6 +5948,13 @@ def _drop_duplicate_fragments(fragments: list[_Fragment], atol: float,
             g_lo, g_hi = bounds_of[id(g)]
             if np.any(f_lo < g_lo - bounds) or np.any(f_hi > g_hi + bounds):
                 continue
+            if any(p is not None and (p is g.start_point or p is g.end_point)
+                   for p in (f.start_point, f.end_point)):
+                gap = np.minimum(f_hi[:4], g_hi[:4]) - np.maximum(f_lo[:4], g_lo[:4])
+                resolution = 64. * np.finfo(float).eps
+                if np.any((gap <= resolution) & (f_hi[:4] - f_lo[:4] > resolution)
+                          & (g_hi[:4] - g_lo[:4] > resolution)):
+                    continue
             contained = _fragment_contained_in(
                 f, g, xyz_tol, work_budget=work_budget, param_tol=path_ptol)
             if contained is True:
@@ -6676,6 +6649,46 @@ def _is_pinned(val, lo, hi, tol=1e-8):
     return abs(val - lo) < tol or abs(val - hi) < tol
 
 # FIXME: Previously, `min_margin=0.05` was used here. This resulted in some segments of certain intersecting branches being omitted in certain cases. I reduced `min_margin` to 1e-5, and this helped in the specific cases I tested. But this is still a rough approach. We need to calculate `min_margin` based on the parametric tolerance or something similar. To be honest, I still don’t really understand why a high min_margin led to candidates being lost
+def _regular_charts(cell, atol):
+    from mmcore.numeric.intersection.ssx._ssx_support import collapsed_edges, regular_projection
+    a, b = cell.source_surfaces
+    if not cell.work_budget.charge_cells(max(1, (a.size + b.size) // 8), 'split_plan'):
+        return False
+    if not all(regular_projection(net, collapsed_edges(net, atol)) for net in (a, b)):
+        return False
+    for crossing in cell.crossings:
+        _, ds, dt = eval_surface_d1(a, *crossing.stuv[:2], rational=True)
+        _, du, dv = eval_surface_d1(b, *crossing.stuv[2:], rational=True)
+        n, m = np.cross(ds, dt), np.cross(du, dv)
+        scale = np.linalg.norm(n) * np.linalg.norm(m)
+        if not np.linalg.norm(np.cross(n, m)) > np.sqrt(np.finfo(float).eps) * scale:
+            return False
+    return True
+
+
+def _spatial_split(cell, local_box, tolerance):
+    spans = np.ptp(local_box, axis=1)
+    center = np.mean(local_box, axis=1)
+    _, ds, dt = eval_surface_d1(cell.g1.surface, *center[:2], rational=True)
+    _, du, dv = eval_surface_d1(cell.g2.surface, *center[2:], rational=True)
+    axes = np.array([ds, dt, du, dv])
+    width = np.linalg.norm(axes, axis=1)
+    score = np.outer(width[:2], width[2:]) - np.abs(axes[:2] @ axes[2:].T)
+    score *= np.outer(spans[:2], spans[2:])
+    a, b = divmod(int(np.argmax(score)), 2)
+    if not score[a, b] > 0.:
+        return None
+    b += 2
+    cuts = []
+    for axis in (a, b):
+        low, high = cell.box[axis]
+        cut = low + center[axis] * (high - low)
+        if min(cut - low, high - cut) <= tolerance[axis]:
+            return None
+        cuts.append([cut])
+    return a, cuts[0], b, cuts[1]
+
+
 def _compute_split_plan(crossings, cell_box, min_margin=1e-8,
                         cut_tol=None, max_cuts=8):
     """Determine per-surface split axes and values from productive crossings.
@@ -6737,10 +6750,12 @@ def _compute_split_plan(crossings, cell_box, min_margin=1e-8,
                else 128.0 * np.finfo(float).eps * max(1.0, abs(lo), abs(hi)))
         clustered = []
         for value in cuts:
+            if min(value - lo, hi - value) <= tol:
+                continue
             if not clustered or abs(value - clustered[-1]) > tol:
                 clustered.append(value)
         cuts = clustered
-        if len(cuts) > max_cuts:
+        if not cuts or len(cuts) > max_cuts:
             return None, None
         return best_axis, cuts
 
@@ -6936,7 +6951,7 @@ def _discover_c1_singularities(S1_h, S2_h, atol, ptol4, budget, existing=()):
     tier = min(20_000, budget.remaining_cells)
     hits, curve = c1_pass(
         S1_h, S2_h, atol, ptol4, max_cells=tier,
-        charge_box=_charge_hook(budget, "c1"), stats=stats)
+        charge_box=_charge_hook(budget, "c1"), stats=stats, known=existing)
     if stats.get("external_budget_exhausted", False):
         budget.mark_incomplete(REASON_WORK_BUDGET)
     elif stats.get("budget_exhausted", False) or stats.get("incomplete", False):
@@ -6945,6 +6960,11 @@ def _discover_c1_singularities(S1_h, S2_h, atol, ptol4, budget, existing=()):
         budget.mark_incomplete(
             REASON_SINGULAR_SET if curve and tier == 20_000 else REASON_WORK_BUDGET)
     for hit in hits:
+        if "covered_by" in hit:
+            record = hit["covered_by"]
+            record.samples = np.unique(np.vstack((record.samples, hit["curve_samples"])), axis=0)
+            out.append(record)
+            continue
         if "curve_samples" in hit:
             samples = np.asarray(hit["curve_samples"], dtype=np.float64)
             anchor = samples[0] if len(samples) else np.full(4, np.nan)
@@ -7039,21 +7059,6 @@ def _link_c1_and_discover_c3(S1_h_top, S2_h_top, all_branches,
     if not check_c3:
         return
 
-    # --- C3 pass (paper §5.4): 3D self-intersections of the SSI image ---
-    # Runs AFTER tracing (branch geometry drives the candidate search).
-    # Ledger L8: the old trigger — "some traced cell failed the per-cell
-    # Theorem-3 certificate" — was semantically wrong: Theorem 3 certifies
-    # only that ONE box's image is injective; a C3 whose two preimages lie
-    # in DIFFERENT traced cells (figure-eight wall: s≈0.08 and s≈0.92
-    # strips, each cell truthfully certified) passes every per-cell check
-    # and the pass never ran. Run it whenever a collision is possible at
-    # all: >= 2 branches (cross-branch), or a branch long enough to reach
-    # its own segments past the broadphase index gap >= 3 (>= 8 segments,
-    # within-branch). The vectorized AABB broadphase keeps the fired path
-    # free on regular geometry (measured: 0 candidate pairs on coverage
-    # case 10's 115 segments, ~0.3 ms; the old gate fired on every regular
-    # coverage case anyway — top-cell T-hulls touch zero at domain edges —
-    # so this was already the de-facto hot path).
     if (not budget.exhausted and all_branches
             and (len(all_branches) >= 2 or any(
             len(np.asarray(b.curve[1])) >= 9 for b in all_branches))):
@@ -7198,6 +7203,54 @@ def _probe_children(cell):
     return out
 
 
+class _FaceContext(CSXContext):
+    covered = False
+
+    def probe(self, C, S, atol, rational, cells, cap, isoline=None):
+        if self.covered and rational and isoline is None:
+            from mmcore.numeric.intersection.ssx._ssx_contact import exposed_corner
+
+            cost = len(C) + S.shape[0]*S.shape[1]
+            if cap > 0 and cost <= min(cells.remaining // 3, self.probe_limit):
+                cells.spend(cost)
+                hit = exposed_corner(C, S, atol)
+                if hit is not None:
+                    self.last = dict(route='exposed')
+                    return dict(isolated=[hit], overlaps=[], parameter_fibers=[],
+                                boundary_topology_complete=True, budget_exhausted=False,
+                                cells_processed=cells.processed, truncation_cause=None)
+        if (rational and np.array_equal(C[0], C[-1]) and np.all(C == C[0])
+                and np.isfinite(C).all() and C[0, 3] > 0.):
+            from mmcore.numeric.intersection.ssx._ssx_support import point_preimage
+
+            allowance = min(cells.remaining // 3, self.probe_limit)
+
+            def charge(units):
+                nonlocal allowance
+                if allowance < units:
+                    return False
+                cells.spend(units)
+                allowance -= units
+                return True
+
+            fibers = point_preimage(C[0, :3] / C[0, 3], S, atol, charge)
+            if fibers is not None:
+                self.last = dict(route='point')
+                return dict(isolated=[], overlaps=[], parameter_fibers=fibers,
+                            boundary_topology_complete=True, budget_exhausted=False,
+                            cells_processed=cells.processed, truncation_cause=None)
+        if isoline is not None or self.covered:
+            parent = isoline[0] if isoline is not None else C[:, None, :]
+            threshold = _strict_ssx_root_tol(parent, S, rational=True)
+            if threshold < atol:
+                contacts = super().probe(C, S, threshold, rational, cells, cap, isoline)
+                if contacts is not None and (isoline is not None or
+                        not any(contacts[k] for k in ('isolated', 'overlaps', 'parameter_fibers'))):
+                    return contacts
+                self.last = {}
+        return super().probe(C, S, atol, rational, cells, cap, isoline)
+
+
 def bez_ssx(
     S1,
     S2,
@@ -7254,39 +7307,16 @@ def bez_ssx(
 
     ``atol`` is the requested geometric accuracy. Work limits control the
     amount of computation rather than changing that requested accuracy.
-
-    Numerical frame (P1, 2026-07-21 design + amendments 1-2): inputs
-    whose joint coordinate magnitude falls outside `_NORM_IDENTITY_WINDOW`
-    run in a canonical frame — both nets jointly centered at the AABB
-    midpoint and scaled by a power of two into the native-proven band
-    (AABB diagonal ~[11.3, 22.6]; max|coords| ~[3.3, 11.3]) — so the
-    residual evaluation, corrector tolerances, and marching machinery see calibrated
-    coordinates for any world placement; in-window inputs keep the
-    bit-for-bit legacy frame.  The contract stays world-in/world-out:
-    xyz outputs are un-mapped exactly once at exit; parameters and
-    weights are frame-invariant; ``atol``/``max_xyz_step`` scale with the
-    frame internally.  Transversal results are similarity-invariant
-    (pinned by tests/test_bez_ssx5_invariance.py); singular structure at
-    extreme scales is the P1b limit
-    (docs/superpowers/issues/2026-07-21-ssx5-p1b-singular-tier-scale-invariance.md).
     """
     S1 = np.asarray(S1, dtype=np.float64)
     S2 = np.asarray(S2, dtype=np.float64)
-    from mmcore.numeric.intersection.ssx._ssx_input import validate_bezier_surface
+    from mmcore.numeric.intersection.ssx._ssx_input import balance_weights, validate_bezier_surface
     validate_bezier_surface(S1, rational=rational, context='bez_ssx surface 1')
     validate_bezier_surface(S2, rational=rational, context='bez_ssx surface 2')
-    # P1 invariance (2026-07-21 design + amendments): OUT-OF-WINDOW models
-    # run in a canonical frame — jointly centered, power-of-two scaled into
-    # the native band — so the absolute roundoff envelopes below see
-    # calibrated coordinates regardless of where the model sits in world
-    # space; in-window models keep the identity frame and skip the
-    # transform entirely (bit-for-bit pre-P1 arithmetic, including for
-    # non-finite degenerate inputs the context refuses).  A transform that
-    # produces non-finite coefficients (finite input, |c·w| overflow)
-    # falls back to identity rather than corrupting the search.
-    # World-in/world-out: `_result` un-maps xyz exactly once on the way
-    # out; parameters and weights are frame-invariant.  atol and
-    # max_xyz_step are lengths and scale along.
+    if rational:
+        S1 = balance_weights(S1, S1[..., 3])
+        S2 = balance_weights(S2, S2[..., 3])
+    original_pair = (S1, S2)
     _norm_c, _norm_k = _ssx_normalization_context(S1, S2, rational=rational)
     if _norm_k != 1.0 or np.any(_norm_c):
         S1_n = _normalize_surface_net(S1, _norm_c, _norm_k, rational=rational)
@@ -7316,6 +7346,10 @@ def bez_ssx(
             'overlap_regions': ([] if overlap_regions is None
                                 else overlap_regions),
         }
+        if branches and not budget.exhausted:
+            from mmcore.numeric.intersection.ssx._ssx_chords import refine_chords
+            refine_chords(S1_h_top, S2_h_top, branches, result['singularities'],
+                          atol, max_xyz_step, budget)
         result.update(budget.result_fields())
         return _denormalize_result(result, _norm_c, _norm_k)
 
@@ -7339,8 +7373,35 @@ def bez_ssx(
         S2_h_top = np.concatenate(
             [S2, np.ones(S2.shape[:-1] + (1,))], axis=-1)
 
+    isolines = None
     if max_xyz_step is None:
-        isolines = _try_isoline_intersection(S1_h_top, S2_h_top, atol, budget)
+        from mmcore.numeric.intersection.ssx._ssx5_overlap import try_planar_intersection
+        isolines = try_planar_intersection(S1_h_top, S2_h_top, atol, budget)
+        if budget.exhausted:
+            return _result(**(isolines or {}))
+
+    orders = S1.shape[:2] + S2.shape[:2]
+    if (isolines is None and min(orders) > 1 and max(orders) <= 9 and boundary_csx_max_cells > 0
+            and csx_max_results > 0 and budget.remaining_cells >= 16):
+        from mmcore.numeric.intersection.ssx._ssx_kernels import regular_graph
+        from mmcore.numeric.intersection.ssx._ssx5_singular import _product_weights
+
+        used, path = regular_graph(
+            S1_h_top, S2_h_top, _product_weights(*orders[:2]), _product_weights(*orders[2:]),
+            atol, np.inf if max_xyz_step is None else max_xyz_step,
+            min(4096, budget.remaining_cells // 4))
+        if not budget.charge_cells(used, 'regular_graph'):
+            return _result()
+        if path is not None:
+            branches = []
+            if len(path):
+                curve = np.ascontiguousarray(path[:, :4]), np.ascontiguousarray(path[:, 4:])
+                budget.append_output(branches, SSXBranch(curve=curve), 'branch')
+            return _result(branches=branches)
+
+    if max_xyz_step is None:
+        if isolines is None:
+            isolines = _try_isoline_intersection(S1_h_top, S2_h_top, atol, budget)
         if isolines is not None:
             # A lower-dimensional geometric reduction replaces tracing,
             # not singularity detection. The same surfaces can still have
@@ -7381,14 +7442,14 @@ def bez_ssx(
     F_sq_top = surface_surface_distance_squared_net_homog(
         S1_h_top, S2_h_top, rational=True)
     F_sq_top = _distance_net_lower_bound(S1_h_top, S2_h_top, F_sq_top, True)
+    w_scale_top = _weight_max_product(S1_h_top[..., 3].ravel(), S2_h_top[..., 3].ravel())
 
     # Uncertified curved-UV overlap spans surfaced by nested CSX calls
     # (ledger L42's typed fallback): the L28 region assembler consumes them
     # as rim evidence, and reason attribution below distinguishes this
     # STRUCTURAL truncation from a genuine work-budget one.
     uncertified_overlap_spans = []
-    pinched = _has_pinched_boundary(S1_h_top, atol) or _has_pinched_boundary(S2_h_top, atol)
-    csx_context = CSXContext(probe_limit=0) if pinched else CSXContext()
+    csx_context = _FaceContext()
 
     def _run_csx(
         curve, surface, *, local_truncation_is_soft=False,
@@ -7510,7 +7571,32 @@ def bez_ssx(
                      bool(kwargs.get('rational', True))))
         return result
 
+    from mmcore.nurbs._nurbs_param_tol import bez_surface_param_tolerance
+    _gp_s, _gp_t = bez_surface_param_tolerance(S1_h_top, atol, rational=True)
+    _gp_u, _gp_v = bez_surface_param_tolerance(S2_h_top, atol, rational=True)
+    unify_tol = 4.0 * np.maximum(
+        np.array([float(_gp_s), float(_gp_t), float(_gp_u), float(_gp_v)]), 1e-12)
+    from mmcore.numeric.intersection.ssx._ssx_support import point_cover, contact_cover
+    support_charge = _charge_hook(budget, 'tangent_coverage')
+    checked = False
+    point_confined = False
+    validated_chord = None
+
     def _run_top_boundary_csx(curve, surface, **kwargs):
+        nonlocal checked, point_confined, validated_chord
+        if (not checked and boundary_parameter_fibers and not budget.exhausted and rational
+                and not _curve_geometry_collapsed(curve, rational=True)):
+            checked = True
+            sources = S1_h_top, S2_h_top
+            if len(boundary_parameter_fibers) == 1:
+                pole = boundary_parameter_fibers[0]
+                point_confined = point_cover(sources, pole.stuv, pole.xyz, atol, unify_tol,
+                                             support_charge, max_depth)
+            elif len(boundary_parameter_fibers) == 2:
+                params = _paired_endpoints(sources, boundary_parameter_fibers, atol)
+                if params is not None:
+                    validated_chord = contact_cover(sources, params, atol, unify_tol, support_charge)
+            csx_context.covered = point_confined or validated_chord is not None
         return _run_csx(
             curve, surface, local_truncation_is_soft=True, **kwargs)
 
@@ -7521,28 +7607,62 @@ def bez_ssx(
     reset_witness_rng()
 
     # --- Level 1: Pruning ---
-    if _prune_ssx_cell(
-            S1, S2, atol, rational=rational, F=F_sq_top):
+    if _check_min_of_net(F_sq_top, atol, w_scale_top):
         return _result()
 
-    # --- Build GaussMapBern ONCE ---
-    if rational:
-        g1 = GaussMapBern.from_surf(S1, rational=True)
-        g2 = GaussMapBern.from_surf(S2, rational=True)
-    else:
-        S1_h = np.concatenate([S1, np.ones(S1.shape[:-1] + (1,))], axis=-1)
-        S2_h = np.concatenate([S2, np.ones(S2.shape[:-1] + (1,))], axis=-1)
-        g1 = GaussMapBern.from_surf(S1_h, rational=True)
-        g2 = GaussMapBern.from_surf(S2_h, rational=True)
+    from mmcore.numeric.intersection.ssx._ssx_contact import boundary_strata
+    strata = boundary_strata(S1_h_top, S2_h_top, atol,
+                             np.inf if max_xyz_step is None else max_xyz_step, budget)
+    if strata is not None:
+        return _result(**strata)
+    if budget.exhausted:
+        return _result()
 
-    # --- Level 2: Boundary CSX (8 calls, once) ---
-    # Crossings are already in global [0,1]⁴ coords (top-level box is [0,1]⁴).
-    # Overlap endpoints remain crossings because ordinary arcs can meet
-    # them; _find_ssx_boundary_zeros deduplicates paired geometric events.
-    boundary_parameter_fibers = []
+    from mmcore.numeric.intersection.ssx._ssx_bernstein_clip import (
+        clip_residual_box, residual_coordinate_scale, restrict_source_pair)
+    clip_scale = residual_coordinate_scale(S1_h_top, S2_h_top)
+    boundary_box, _ = clip_residual_box(
+        S1_h_top, S2_h_top, source_scale=clip_scale, max_passes=3, gap=atol,
+        charge=_charge_hook(budget, 'boundary_clip'))
+    if boundary_box is None or budget.exhausted:
+        return _result()
+    if rational:
+        P1_cart = S1[..., :-1] / S1[..., -1:]
+        P2_cart = S2[..., :-1] / S2[..., -1:]
+    else:
+        P1_cart = S1
+        P2_cart = S2
+    _pts_joint = np.vstack([P1_cart.reshape(-1, 3), P2_cart.reshape(-1, 3)])
+    _diag = float(np.linalg.norm(_pts_joint.max(axis=0) - _pts_joint.min(axis=0)))
+    h_max = max_xyz_step if max_xyz_step is not None else max(0.05 * _diag, 4.0 * atol)
+
+    from mmcore.numeric.intersection.ssx._ssx_implicit_graph import (
+        ImplicitPair, boundary_sections, implicit_point_cover, trace_graph)
+    raw = (original_pair if rational else
+           tuple(np.concatenate((z, np.ones(z.shape[:2] + (1,))), axis=2)
+                 for z in original_pair))
+    implicit = ImplicitPair((S1_h_top, S2_h_top), raw, (_norm_c, _norm_k),
+                            _charge_hook(budget, 'implicit_graph'))
+    from mmcore.numeric.intersection.ssx._ssx_contour import trace_contours
+    if (max_depth > 0 and boundary_csx_max_cells > 0 and csx_max_results > 0
+            and (0., 1.) in boundary_box[:2] and (0., 1.) in boundary_box[2:]):
+        contours = trace_contours(implicit, None, atol, unify_tol, h_max, max_depth, budget)
+        if contours is not None:
+            branches, contacts = [], []
+            budget.extend_output(branches, contours[0], 'branch')
+            budget.extend_output(contacts, contours[1], 'singularity')
+            return _result(branches=branches, singularities=contacts)
+        if budget.exhausted:
+            return _result()
+
+    g1 = GaussMapBern.from_surf(S1_h_top, rational=True)
+    g2 = GaussMapBern.from_surf(S2_h_top, rational=True)
+
+    boundary_parameter_fibers, observations = [], []
     crossings, boundary_overlaps = _find_ssx_boundary_zeros(
         S1, S2, atol, rational=rational, csx_fn=_run_top_boundary_csx,
-        fiber_sink=boundary_parameter_fibers)
+        fiber_sink=boundary_parameter_fibers, boundary_box=boundary_box, observations=observations)
+    csx_context.covered = False
     _capped_boundary_fibers = []
     budget.extend_output(
         _capped_boundary_fibers, boundary_parameter_fibers,
@@ -7560,27 +7680,6 @@ def bez_ssx(
     if budget.exhausted:
         return _result(branches=overlap_branches)
 
-    # --- Level 3: TΨᵢ (once at top level) ---
-    if rational:
-        P1_cart = S1[..., :-1] / S1[..., -1:]
-        P2_cart = S2[..., :-1] / S2[..., -1:]
-    else:
-        P1_cart = S1
-        P2_cart = S2
-    # TΨᵢ minor nets. For rational input with NON-UNIFORM weights the
-    # dehomogenized control net P/w does NOT represent the rational surface
-    # R = P/w (control-point quotients != function quotient), so its
-    # derivatives — hence its minors — describe the WRONG surface pair, and
-    # the whole tangency chain silently loses C2 contacts (ledger L9,
-    # measured on a weight-2 rationalized paraboloid). Build the minors from
-    # the quotient-rule NUMERATOR columns instead: each numerator minor
-    # equals the true rational minor times a strictly positive power-of-W
-    # factor, so it shares the true minor's zero set and sign structure —
-    # all every consumer needs (hull gates, sign-definiteness certificates,
-    # monotonicity, deflation zero-finding). Unit weights (all coverage
-    # cases + every polynomial test) take the exact polynomial path,
-    # BIT-IDENTICAL to pre-L9. (`S1[..., -1]` is a genuine weight column
-    # only when `rational`; the short-circuit keeps it unread otherwise.)
     _w1_uniform = not rational or _weight_net_uniform(S1)
     _w2_uniform = not rational or _weight_net_uniform(S2)
     if rational and not (_w1_uniform and _w2_uniform):
@@ -7588,7 +7687,7 @@ def bez_ssx(
             minors_Tpsi_rational)
         T1, T2, T3, T4 = minors_Tpsi_rational(S1, S2)
     else:
-        T1, T2, T3, T4 = minors_Tpsi_from_control_nets(P1_cart, P2_cart)
+        T1, T2, T3, T4 = polynomial_minors(P1_cart, P2_cart)
 
     # --- Top-level cell + outer partitions (design §5) ---
     box = ((0.0, 1.0), (0.0, 1.0), (0.0, 1.0), (0.0, 1.0))
@@ -7597,20 +7696,6 @@ def bez_ssx(
     T3_arr = _tpsi_to_numpy(T3)
     T4_arr = _tpsi_to_numpy(T4)
 
-    # The preflighted top-level net is propagated by De Casteljau split.
-    _, S1w_top = extract_weights(S1_h_top, rational=True)
-    _, S2w_top = extract_weights(S2_h_top, rational=True)
-    w_scale_top = _weight_max_product(S1w_top.ravel(), S2w_top.ravel())
-
-    # Global per-axis parametric tolerance (from the full surfaces):
-    # crossings/exit points whose stuv agree within this radius are the
-    # same physical point. CSX roots and marcher exits are each accurate
-    # to ~ptol, so 4x covers both ends.
-    from mmcore.nurbs._nurbs_param_tol import bez_surface_param_tolerance
-    _gp_s, _gp_t = bez_surface_param_tolerance(S1_h_top, atol, rational=True)
-    _gp_u, _gp_v = bez_surface_param_tolerance(S2_h_top, atol, rational=True)
-    unify_tol = 4.0 * np.maximum(
-        np.array([float(_gp_s), float(_gp_t), float(_gp_u), float(_gp_v)]), 1e-12)
     # Destructive dedup uses the tight 1·ptol radius (plus an xyz guard at
     # the call sites); the looser 4·ptol box is reserved for matching /
     # unification where a miss is recoverable.
@@ -7622,20 +7707,6 @@ def bez_ssx(
     # already report; an "isolated" point there is a phantom).
     overlap_boxes = _overlap_region_boxes(
         boundary_overlaps, S1_h_top, atol, unify_tol)
-
-    # Global xyz step ceiling for all marchers. NOT an accuracy criterion —
-    # accuracy is governed by the chord-deviation (sagitta) control at
-    # 2·atol, which measurements show is the binding constraint nearly
-    # everywhere (point counts and max deviation are almost identical with
-    # the cap at 0.01·diag vs 0.5·diag). The cap only bounds how much
-    # geometry a single chord can skip, keeping the finite-probe deviation
-    # checks (endpoint tangents + one midpoint) inside their trust region:
-    # a chord spanning multiple inflections can fool O(1) probes, and the
-    # midpoint corrector's Newton seed degrades with chord length.
-    # 0.05·diag serves that role while binding almost nowhere.
-    _pts_joint = np.vstack([P1_cart.reshape(-1, 3), P2_cart.reshape(-1, 3)])
-    _diag = float(np.linalg.norm(_pts_joint.max(axis=0) - _pts_joint.min(axis=0)))
-    h_max = max_xyz_step if max_xyz_step is not None else max(0.05 * _diag, 4.0 * atol)
 
     promoted_fiber_fragment = None
     if boundary_parameter_fibers and not budget.exhausted:
@@ -7691,11 +7762,12 @@ def bez_ssx(
     # through the same 4-step lifecycle: cheap certificates → tangency →
     # subdivision. If it's loop-free at top level, the first iteration
     # traces it and the loop exits.
-    from collections import deque
     queue = deque([top_cell])
     all_fragments: list[_Fragment] = []
     all_points = []
     all_singularities: list[SSXSingularity] = []
+    covered_c1 = None
+    spatial_cuts = None
     ptol4_global = np.maximum(np.array(
         [float(_gp_s), float(_gp_t), float(_gp_u), float(_gp_v)]), 1e-9)
     # A failed parent's output is provisional while descendants search the
@@ -7736,10 +7808,9 @@ def bez_ssx(
         queue.extend(_probe_children(parent))
         return True
 
-    from mmcore.numeric.intersection.ssx._ssx_bernstein_clip import (
-        clip_residual_box, residual_coordinate_scale, restrict_source_pair)
     from mmcore.numeric.intersection.ssx._ssx_trace_coverage import TangentialTraceCoverage
-    clip_scale = residual_coordinate_scale(S1_h_top, S2_h_top)
+    minor_scales = tuple(float(np.max(np.abs(t)))
+                         for t in (T1_arr, T2_arr, T3_arr, T4_arr))
     tangent_coverage = TangentialTraceCoverage(
         atol, unify_tol, clip_scale,
         charge=lambda amount: budget.charge_cells(amount, "tangent_coverage"))
@@ -7750,10 +7821,34 @@ def bez_ssx(
                         [point.stuv for point in cell.crossings],
                         [point.xyz for point in cell.crossings]))
 
+    def _cover_contact(cell, seeds):
+        nonlocal covered_c1
+        if cell is not top_cell or boundary_overlaps or all_fragments:
+            return False
+        endpoints = boundary_parameter_fibers if len(boundary_parameter_fibers) == 2 else seeds
+        chord = _tangent_chord(cell, endpoints, boundary_parameter_fibers, atol, unify_tol, h_max,
+                                validated_chord if endpoints is boundary_parameter_fibers else None)
+        if chord is None:
+            return False
+        budget.append_output(all_fragments, chord, "fragment")
+        covered_c1 = _fiber_singularities(cell.source_surfaces, boundary_parameter_fibers, budget, atol)
+        if len(covered_c1) == len(boundary_parameter_fibers) and not budget.exhausted:
+            budget.retire_reason(REASON_PARAMETER_FIBER)
+        return True
+
     while queue:
         if not budget.charge_cells(1, "ssx"):
             break
         cell = queue.popleft()
+        if (cell is top_cell and len(boundary_parameter_fibers) == 1
+                and not (cell.crossings or boundary_overlaps or all_fragments)):
+            pole = boundary_parameter_fibers[0]
+            if point_confined or (not checked and point_cover(
+                    cell.source_surfaces, pole.stuv, pole.xyz, atol, unify_tol, support_charge, max_depth)):
+                covered_c1 = _fiber_singularities(cell.source_surfaces, [pole], budget, atol)
+                budget.append_output(all_points, _CoveredFiberPoint(
+                    pole.stuv.copy(), pole.xyz.copy(), (pole.face[0] ^ 1,)), 'point')
+                continue
         if cell.tangency_remainder:
             tangent_coverage.update(all_fragments)
             if tangent_coverage.covers_cell(
@@ -7794,8 +7889,6 @@ def bez_ssx(
             # reconstructed).
             if cell.F_sq is not None:
                 if _check_min_of_net(cell.F_sq, atol, cell.w_scale):
-                    continue
-                if _check_lipschitz(cell.F_sq, atol, cell.w_scale):
                     continue
 
         # Ledger L4 probe descent: a probe-only cell exists solely to find
@@ -7862,44 +7955,34 @@ def bez_ssx(
             charge=_charge_hook(budget, "loop_free_clip"))
         if clip_box is None:
             continue
-        clipped = (restrict_source_pair(cell.g1.surface, cell.g2.surface, clip_box)
-                   if clip_stats['valid'] and not clip_stats['denied']
-                   and clip_box != ((0.0, 1.0),) * 4 else None)
-        if _check_loop_free(cell.g1, cell.g2,
-                            cell.T1, cell.T2, cell.T3, cell.T4,
-                            clipped=clipped):
-            # C2 touch ON the subdivision lattice: when the tangent point
-            # coincides with cut values (the saddle's X at s=t=1/2 under
-            # midpoint cuts), the children are loop-free via a NON-STRICT
-            # monotone T net that attains 0 exactly at the touch corner,
-            # so no cell holding the touch ever reaches the tangency arms
-            # below — the touch surfaces only as a boundary crossing of
-            # loop-free cells and would go unreported. Emit the Δ-witness
-            # here too, gated by the necessary condition for any TΨ = 0
-            # in the cell: ALL FOUR T-net hulls contain 0 (a strictly
-            # one-signed net excludes tangency). Regular transversal
-            # cells almost always carry a strictly one-signed net, so the
-            # gate costs 8 min/max on already-carried nets. Near-tangent
-            # (but touch-free) geometries DO pass the hull gate (case 5:
-            # 13 cells, case 11's near-tangent loop: 5), so the witness
-            # runs center-GN only (enumerate_all=False, ~1 ms/call —
-            # full solve_zero_dim enumeration on those cells measured
-            # ~2 s per case, a 1.3–1.6x coverage-case regression). The
-            # center start suffices here: a lattice touch is pinned to a
-            # corner of a small post-subdivision cell (guided cuts pass
-            # exactly through the discovered touch crossing), unlike the
-            # crossing-less arm whose one large cell can hold several
-            # distant touches and keeps the full enumeration.
-            # "Contains 0" is margin-consistent with the L1 hull
-            # convention: a hull counts as containing 0 unless it CLEARS
-            # zero by the roundoff margin (`not hull_excludes_zero`) —
-            # a lattice touch's mathematically-zero T coefficient drifts
-            # to ~eps/8 after the guided cut through it, and the strict
-            # `min <= 0` gate then never fired. The margin makes the
-            # probe fire MORE often — the safe direction.
-            tangent_gate = (cell.T1 is not None and not any(
-                hull_excludes_zero(T)
-                for T in (cell.T1, cell.T2, cell.T3, cell.T4)))
+        narrowed = (clip_box if clip_stats['valid'] and not clip_stats['denied']
+                    and clip_box != ((0.0, 1.0),) * 4 else None)
+        minors = (cell.T1, cell.T2, cell.T3, cell.T4)
+        regular = cell.T1 is not None and _regular_on_residual_box(minors, narrowed, minor_scales)
+        if (not regular and cell.depth and not cell.tangency_remainder and not boundary_overlaps
+                and not boundary_parameter_fibers and not all_singularities):
+            regular = implicit.regular(cell.box, clip_box)
+        clipped = (restrict_source_pair(cell.g1.surface, cell.g2.surface, narrowed)
+                   if narrowed is not None and not regular else None)
+        if (cell is top_cell and not (boundary_parameter_fibers or all_fragments
+                                     or cell.trace_incomplete or regular or budget.incomplete)
+                and max_depth > 0 and (not boundary_overlaps or
+                    (len(boundary_overlaps) == len(overlap_branches) == 1
+                     and max_xyz_step is None))):
+            edge = overlap_branches[0] if boundary_overlaps else None
+            contours = trace_contours(implicit, cell.crossings, atol, unify_tol,
+                                      h_max, max_depth, budget, edge, observations)
+            if contours is not None:
+                branches, contacts = [], []
+                if edge is None:
+                    budget.extend_output(branches, contours[0], 'branch')
+                else:
+                    branches = overlap_branches
+                budget.extend_output(contacts, contours[1], 'singularity')
+                return _result(branches=branches, singularities=contacts)
+        if _check_loop_free(cell.g1, cell.g2, *minors, clipped=clipped, regular=regular):
+            tangent_gate = (cell.T1 is not None and not regular
+                            and not any(hull_excludes_zero(t) for t in minors))
             if tangent_gate:
                 ok, roots = _emit_tangent_roots(cell, atol, unify_tol,
                                                 all_singularities,
@@ -7970,8 +8053,12 @@ def bez_ssx(
                     fr, pt = [], []
                 else:
                     cell.trace_surfaces = (S1_h_top, S2_h_top)
-                    fr, pt = _trace_cell_by_registrations(
-                        cell, atol, h_max=h_max)
+                    chord = (_regular_chord(cell, atol, h_max, minor_scales)
+                             if regular and len(cell.crossings) == 2 else None)
+                    if chord is None:
+                        fr, pt = _trace_cell_by_registrations(cell, atol, h_max=h_max)
+                    else:
+                        fr, pt = [chord], []
                 if tangent_gate:
                     # Ledger L5: a tangent CURVE traces fine through this
                     # loop-free path (non-strict monotone T-hulls) but
@@ -8044,12 +8131,6 @@ def bez_ssx(
             if not cell.trace_incomplete:
                 continue
 
-        # §6 step 3: Krawczyk-based tangency certification. If TΨ = 0 has a
-        # simultaneous root in this cell, the intersection is tangential (C₂)
-        # and must be traced via the regulated Φ system (design §1.4, §8),
-        # NOT by further subdivision — deflation makes the Φ-curve regular
-        # where Ψ is rank-deficient.
-        #
         # Geometric tangency pre-check: at a SSX-tangent crossing the two
         # surface normals are parallel, so sin(angle(N1, N2)) ≈ 0. At a
         # transversal crossing they are not parallel, so sin(angle) > 0.
@@ -8074,6 +8155,10 @@ def bez_ssx(
             pass
         else:
             for c in cell.crossings:
+                if any(np.linalg.norm(c.xyz - f.xyz) <= atol
+                       and all(abs(c.stuv[a] - f.stuv[a]) <= unify_tol[a]
+                               for a in range(4) if a != (f.face[0] ^ 1)) for f in _cell_fibers):
+                    continue
                 s, t, u, v = c.stuv  # global stuv on the original surfaces
                 # Near a collapsed apex edge the normal direction is
                 # ill-conditioned and can approach any limiting direction.
@@ -8123,24 +8208,51 @@ def bez_ssx(
                 _tan_S1, _tan_S2, local_box, rational=_tan_rat,
                 atol=atol,
             )
+        if _cell_fibers and _cover_contact(cell, _cell_fibers):
+            continue
+        if (cell is top_cell and not (boundary_overlaps or all_fragments or budget.exhausted)
+                and csx_max_depth is None and not cell.trace_incomplete and not regular
+                and (len(_cell_fibers) == 2 or (not _cell_fibers and len(cell.crossings) >= 2
+                     and len(cell.crossings) % 2 == 0
+                     and len({c.face[0] for c in cell.crossings}) <= 2))):
+            owners = (0, 1) if _cell_fibers else sorted({c.face[0] // 2 for c in cell.crossings})
+            sections = None
+            if any(implicit.on_surface(i) is not None for i in owners):
+                sections = boundary_sections(raw, atol * _norm_k, budget,
+                                             boundary_csx_max_cells, csx_max_results, boundary_box)
+            anchors = (_paired_endpoints(cell.source_surfaces, _cell_fibers, atol)
+                       if _cell_fibers else None)
+            if sections and (_cell_fibers or all(
+                    any(np.all(abs(p.stuv - q) <= unify_tol)
+                        and np.linalg.norm(p.xyz - eval_surface(S1_h_top, *q[:2], rational=True)) <= atol
+                        for _, _, q in sections) for p in cell.crossings)):
+                paths = trace_graph(implicit, anchors, sections, atol, h_max)
+                if paths:
+                    branches = []
+                    for graph in paths:
+                        if not budget.append_output(branches, SSXBranch(curve=graph), 'branch'):
+                            break
+                    if not budget.exhausted and len(branches) == len(paths):
+                        budget.retire_reason(REASON_PARAMETER_FIBER)
+                    return _result(branches=branches)
         if tangency is True and not _has_boundary_seeds:
-            # Isolated tangent point (or tangent feature with no boundary
-            # contact). The Gauss-Newton witness from _check_tangency is the
-            # point — recompute it here tighter to get coordinates (cheap:
-            # often this fires at the TOP cell, before any subdivision) and
-            # emit typed singularities. The witness enumerates every distinct
-            # Δ-root in the cell (solve_zero_dim hull exclusion): one big
-            # cell can hold several isolated tangencies, and `continue`
-            # would silently drop the ones the center start missed.
-            # Emission + dedup live in _emit_tangent_roots (shared with the
-            # loop-free and crossing-bearing sites). enumerate_all=True is
-            # spelled out because THIS site depends on full enumeration
-            # (multi-touch cells); `roots` feeds Task 5's Φ∩L seeding
-            # (_choose_phi_equations takes roots[0]).
+            confined = False
+            if cell is top_cell and not boundary_overlaps:
+                ok, trial, _, stopped = _tangency_witness(cell, atol, enumerate_all=False)
+                if ok and not stopped and len(trial) == 1:
+                    candidate = np.asarray(trial[0])
+                    xyz = eval_surface(S1_h_top, *candidate[:2], rational=True)
+                    confined = point_cover(cell.source_surfaces, candidate, xyz, atol,
+                                           unify_tol, support_charge, max_depth)
+                    if not confined and max_depth > 0 and not budget.exhausted:
+                        confined = implicit_point_cover(implicit, candidate, xyz, atol, unify_tol)
             ok, roots = _emit_tangent_roots(cell, atol, unify_tol,
                                             all_singularities,
-                                            enumerate_all=True,
+                                            enumerate_all=not confined,
                                             overlap_boxes=overlap_boxes)
+            if (confined and len(all_singularities) == 1 and len(roots) == 1
+                    and all_singularities[0].kind == 'tangent_point'):
+                continue
             _root_globals = [
                 _local_to_global(np.asarray(r, dtype=np.float64), cell.box)
                 for r in roots]
@@ -8286,6 +8398,9 @@ def bez_ssx(
                 rational=True, originals=trace_crossings, cell=cell,
                 h_max=h_max,
             )
+            if (len(fr_local) == 1 and fr_local[0].tangential and not pt_local
+                    and _cover_contact(cell, trace_crossings)):
+                continue
             for f in fr_local:
                 stuv_glob = np.empty_like(f.stuv_path)
                 for k in range(len(f.stuv_path)):
@@ -8326,15 +8441,17 @@ def bez_ssx(
             budget.mark_incomplete(REASON_DEPTH_LIMIT)
             continue
 
-        # --- Dual-surface subdivision ---
-        # Both surfaces are split at each step. Productive crossings provide
-        # per-surface split values; if a surface has no guided split, it gets
-        # a midpoint cut on its longest-span axis.
-
-        s1_axis, s1_cuts, s2_axis, s2_cuts = _compute_split_plan(
-            cell.new_crossings, cell.box, cut_tol=dedup_tol, max_cuts=8)
-        #print(s1_axis, s1_cuts, s2_axis, s2_cuts,cell.box,[nc.xyz.tolist() for nc in cell.new_crossings])
-        # Midpoint fallback per surface when no guided cuts
+        plan = None
+        if not (cell.trace_incomplete or cell.tangency_remainder or tangency is True
+                or clip_stats['denied'] or not clip_stats['valid']):
+            if spatial_cuts is None:
+                spatial_cuts = (not boundary_overlaps and not boundary_parameter_fibers
+                                and _regular_charts(top_cell, atol))
+            if spatial_cuts:
+                plan = _spatial_split(cell, clip_box, dedup_tol)
+        if plan is None:
+            plan = _compute_split_plan(cell.new_crossings, cell.box, cut_tol=dedup_tol, max_cuts=8)
+        s1_axis, s1_cuts, s2_axis, s2_cuts = plan
         if s1_axis is None:
             s1_span_s = cell.box[0][1] - cell.box[0][0]
             s1_span_t = cell.box[1][1] - cell.box[1][0]
@@ -8507,8 +8624,8 @@ def bez_ssx(
     # A positive-dimensional singular set can consume its entire remaining
     # allowance; it must not prevent already seeded branches from being
     # followed. C1 output is still published before optional cleanup.
-    c1_singularities = _discover_c1_singularities(
-        S1_h_top, S2_h_top, atol, ptol4_global, budget)
+    c1_singularities = (covered_c1 if covered_c1 is not None else
+                        _discover_c1_singularities(S1_h_top, S2_h_top, atol, ptol4_global, budget))
     all_singularities.extend(c1_singularities)
 
     # --- §9 assembly: chain fragments by shared BoundaryPoint endpoints ---
@@ -8660,27 +8777,6 @@ def bez_ssx(
             if _junction_scan_denied:
                 break
 
-    # A tangent_point ON a 1-dimensional tangential feature is not an
-    # isolated C2 touch: overlap regions and traced tangent curves (branch
-    # kind 'overlap'/'tangential') consist entirely of Δ-roots, so the
-    # witness on a cell holding one converges to an arbitrary sample of the
-    # curve (measured: the legacy overlaps case emitted its domain corner;
-    # the crossed-saddles center witness lands on the tangent curve). The
-    # richer feature already reports the contact — drop the redundant point
-    # (Task 5 will type tangent curves explicitly). "ON a branch" is the
-    # BOTH-GUARDS test (ledger L3, _point_on_branch_both_guards): xyz
-    # point-to-segment ≤ 4·atol — same tolerance as the points-on-branch
-    # filter below; the polyline is a chorded approximation, so points ON
-    # the true curve sit up to the 2·atol sagitta off it (measured max
-    # 1.9e-3 = 1.9·atol) — AND per-axis stuv ≤ 2·unify_tol against the
-    # branch's stuv interpolated at the same segment location. xyz-only
-    # subsumption deleted a certified touch on a DIFFERENT sheet 3·atol
-    # from an overlap isoline (Δu = 0.8 in parameters, 640·atol z-wall
-    # between). Genuine on-curve witnesses lie on the branch in stuv too
-    # (they and the samples are ~ptol-accurate) and keep subsuming; a
-    # branch segment whose stored stuv fails its own xyz self-check (the
-    # known-corrupt legacy overlap bookkeeping) cannot subsume a point —
-    # see _point_on_branch_both_guards.
     # Tangent points coexisting with TRANSVERSAL branches (the saddle X)
     # are not affected — this tests tangential/overlap branches only.
     # Runs FIRST so the micro-branch and near-touch point filters below see
@@ -8784,7 +8880,7 @@ def bez_ssx(
 
     _link_c1_and_discover_c3(
         S1_h_top, S2_h_top, all_branches, all_singularities,
-        c1_singularities, atol, ptol4_global, budget)
+        c1_singularities, atol, ptol4_global, budget, check_c3=covered_c1 is None)
 
     # A reported point within 2·atol (xyz) of an emitted tangent_point is
     # not a separate intersection — it is the certified tangency itself,

@@ -49,7 +49,7 @@ s1 = NURBSSurfaceTuple(
 )
 
 
-s2 = NURBSSurfaceTuple(
+s2_offset = NURBSSurfaceTuple(
     order_u=3,
     order_v=2,
     knot_u=np.array([ 0.        ,  0.        ,  0.        , 10.05800403, 10.05800403,

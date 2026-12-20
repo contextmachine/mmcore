@@ -8,13 +8,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from mmcore.numeric._bezier_common import restrict_net_axis_v
+from mmcore.numeric.intersection.ssx._ssx_kernels import contract_residual, restrict_tensor
 from mmcore.numeric.intersection.ssx._ssx5_singular import (
     _HULL_MARGIN_K_EPS,
     psi_vector_net,
 )
 
-_EPS = np.finfo(float).eps
 _UNIT_BOX = ((0.0, 1.0),) * 4
 
 
@@ -32,45 +31,8 @@ def residual_coordinate_scale(first, second):
     )
 
 
-def _zero_hull_interval(lower, upper, margin):
-    """Axis interval where a scalar coefficient hull can meet zero."""
-    lower = np.asarray(lower, dtype=float) - margin
-    upper = np.asarray(upper, dtype=float) + margin
-    if not np.isfinite(lower).all() or not np.isfinite(upper).all():
-        return 0.0, 1.0
-    if float(lower.min()) > 0.0 or float(upper.max()) < 0.0:
-        return None
-    if len(lower) == 1:
-        return 0.0, 1.0
-
-    coordinate = np.linspace(0.0, 1.0, len(lower))
-    zeros = coordinate[(lower <= 0.0) & (upper >= 0.0)]
-    values = np.concatenate((lower, upper))
-    coordinates = np.tile(coordinate, 2)
-    scale = max(float(np.max(np.abs(values))), np.finfo(float).tiny)
-    negative, positive = values < 0.0, values > 0.0
-    bounds = []
-    if len(zeros):
-        bounds.extend((float(zeros.min()), float(zeros.max())))
-    if np.any(negative) and np.any(positive):
-        a = (-values[negative] / scale)[:, None]
-        b = (values[positive] / scale)[None, :]
-        intersections = (
-            coordinates[negative, None] * b
-            + coordinates[None, positive] * a
-        ) / (a + b)
-        bounds.extend((float(intersections.min()),
-                       float(intersections.max())))
-    if not bounds:
-        return 0.0, 1.0
-    # These are unit-coordinate convex interpolations. Expand their bounds
-    # rather than letting arithmetic roundoff exclude an endpoint root.
-    return (max(0.0, min(bounds) - 64.0 * _EPS),
-            min(1.0, max(bounds) + 64.0 * _EPS))
-
-
 def clip_residual_box(first, second, *, source_scale=None, max_passes=12,
-                      resolution=None, charge=None):
+                      resolution=None, charge=None, jacobian=None, projection=None, gap=0.):
     """Return a necessary local STUV box and bounded-work diagnostics.
 
     Inputs are homogeneous surface nets. For each residual component and
@@ -124,64 +86,31 @@ def clip_residual_box(first, second, *, source_scale=None, max_passes=12,
         return _UNIT_BOX, stats
     stats['work'] += work_unit
     net = psi_vector_net(first, second)
+    if jacobian is not None:
+        try:
+            pivot = int(np.argmax(np.abs(np.linalg.svd(jacobian)[-1][-1])))
+            inverse = np.linalg.inv(np.delete(jacobian, pivot, axis=1))
+            projection = inverse
+        except np.linalg.LinAlgError:
+            pass
+    if projection is not None:
+        rows = np.sum(np.abs(projection), axis=1, keepdims=True)
+        if np.all(np.isfinite(rows) & (rows > 0.)):
+            net = net @ (projection / rows).T
+            scale *= 1. + 16. * np.finfo(float).eps
     if not np.isfinite(net).all():
         stats['valid'] = False
         return _UNIT_BOX, stats
     margin = _HULL_MARGIN_K_EPS * scale
-    box = np.array(_UNIT_BOX)
-    for _ in range(max_passes):
-        previous = box.copy()
-        stats['passes'] += 1
-        for axis in range(4):
-            if charge is not None and not charge(work_unit):
-                stats['denied'] = True
-                return tuple(map(tuple, box)), stats
-            stats['axes'] += 1
-            stats['work'] += work_unit
-            coefficients = np.moveaxis(net, axis, 0).reshape(net.shape[axis], -1, 3)
-            lower, upper = coefficients.min(axis=1), coefficients.max(axis=1)
-            interval = [0.0, 1.0]
-            for component in range(3):
-                part = _zero_hull_interval(lower[:, component], upper[:, component], margin)
-                if part is None:
-                    stats['empty'] = True
-                    return None, stats
-                interval[0] = max(interval[0], part[0])
-                interval[1] = min(interval[1], part[1])
-            if interval[0] > interval[1]:
-                stats['empty'] = True
-                return None, stats
-
-            low, high = box[axis]
-            width = high - low
-            if width <= 64.0 * _EPS * max(1.0, abs(low), abs(high)):
-                continue
-            new_low = max(low, float(np.nextafter(low + interval[0] * width, -np.inf)))
-            new_high = min(high, float(np.nextafter(low + interval[1] * width, np.inf)))
-            if new_low <= low and new_high >= high:
-                continue
-            # Preserve original cancellation error and accumulate the
-            # additional error from restriction of the current coefficients.
-            margin += (4.0 * _EPS * (net.shape[axis] - 1)
-                       * float(np.max(np.abs(net))))
-            net = restrict_net_axis_v(net, axis, new_low, new_high, low, high)
-            box[axis] = new_low, new_high
-        if tolerance is not None and np.all(box[:, 1] - box[:, 0] <= tolerance):
-            break
-        if np.max(np.abs(box - previous)) <= 64.0 * _EPS:
-            break
-    return tuple(map(tuple, box)), stats
+    if gap:
+        margin += abs(float(gap)) * np.max(abs(first[..., 3])) * np.max(abs(second[..., 3]))
+    box = contract_residual(np.ascontiguousarray(net), margin, max_passes,
+                            tolerance, charge, work_unit, stats)
+    return box, stats
 
 
 def restrict_source_pair(first, second, local_box):
     """Restrict both homogeneous sources using a shared local STUV box."""
     if local_box is None:
         return None
-    result = []
-    for surface, offset in ((first, 0), (second, 2)):
-        current = np.asarray(surface, dtype=float)
-        for axis in range(2):
-            low, high = local_box[offset + axis]
-            current = restrict_net_axis_v(current, axis, low, high, 0.0, 1.0)
-        result.append(current)
-    return tuple(result)
+    return restrict_tensor(first, local_box[:2]), restrict_tensor(second, local_box[2:])

@@ -79,16 +79,23 @@ if sys.platform == "win32":
 # mmcore/numeric/algorithms/moller.pyx
 
 csx_dir = "mmcore/numeric/intersection/csx/_hybrid"
-csx_fp_args = ["/fp:strict"] if sys.platform == "win32" else ["-fno-fast-math", "-ffp-contract=off"]
+strict_fp_args = ["/fp:strict"] if sys.platform == "win32" else ["-fno-fast-math", "-ffp-contract=off"]
 
 cython_extensions = [
+    Extension(
+        "mmcore.numeric.intersection.ssx._ssx_kernels",
+        ["mmcore/numeric/intersection/ssx/_ssx_kernels.pyx"],
+        depends=["mmcore/numeric/intersection/ssx/_ssx_regular.pxi"],
+        extra_compile_args=compile_args + strict_fp_args,
+        include_dirs=include_dirs,
+    ),
     Extension(
         "mmcore.numeric.intersection.csx._hybrid.native",
         [f"{csx_dir}/native.pyx"],
         depends=[f"{csx_dir}/{name}.hpp" for name in ("interval", "field", "contact", "search")],
         language="c++",
         define_macros=[("NOMINMAX", "1")] if sys.platform == "win32" else [],
-        extra_compile_args=cpp_compile_args + compile_args + csx_fp_args,
+        extra_compile_args=cpp_compile_args + compile_args + strict_fp_args,
         include_dirs=include_dirs + [csx_dir],
     ),
     Extension(

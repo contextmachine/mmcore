@@ -170,10 +170,9 @@ def test_failed_probe_debits_parent_before_fallback(monkeypatch):
     assert result["cells_processed"] == 5000 - allowed + used <= 5000
 
 
-def test_guard_for_pinched_ssx_jobs(monkeypatch):
+def test_pinched_ssx_jobs_keep_hybrid_queries_and_shared_caps(monkeypatch):
     from examples.ssx.bez_ssx5_case14 import S1, S2
 
-    assert all(ssx._has_pinched_boundary(s, 0.001) for s in (S1, S2))
     original = ssx.bez_csx
     contexts = set()
 
@@ -183,9 +182,16 @@ def test_guard_for_pinched_ssx_jobs(monkeypatch):
 
     monkeypatch.setattr(ssx, "bez_csx", track)
     assert not ssx.bez_ssx(S1, S2, max_cells=0)["complete"] and not contexts
-    ssx.bez_ssx(S1, S2, max_cells=5000, boundary_csx_max_cells=40, max_csx_calls=2)
-    (guarded,) = contexts
-    assert guarded.probe_limit == 0 and not guarded.targets
+    limited = ssx.bez_ssx(S1, S2, max_cells=5000, boundary_csx_max_cells=40, max_csx_calls=2)
+    assert not limited["complete"] and limited["status"]["work"]["csx_calls"] == 2
+    (small,) = contexts
+    assert small.probe_limit > 0 and not small.targets
+    contexts.clear()
+    result = ssx.bez_ssx(S1, S2, max_cells=5000)
+    assert result["complete"] and len(result["branches"]) == 1
+    (pinched,) = contexts
+    assert pinched.probe_limit > 0 and pinched.counters["reuse"] > 0
+    assert pinched.counters["calls"] == result["status"]["work"]["csx_calls"]
     contexts.clear()
     a = np.array([[[x, y, 0.0] for y in (0.0, 1.0)] for x in (0.0, 1.0)])
     b = np.array([[[x, y, x * y - 0.5] for y in (0.0, 1.0)] for x in (0.0, 1.0)])
@@ -331,3 +337,23 @@ def test_cut_stationary_contact_uses_parent_rounding_envelope(axis):
         else:
             (point,) = result["isolated"]
             assert point["certification"] == "tolerance" and point["t"] == 0.5
+
+
+def test_disjoint_recenterings_preserve_global_roots_and_the_result_cap():
+    from mmcore.numeric.intersection.csx._hybrid import exact, refine
+
+    c = np.array([[0., .5, .1875, 1.], [.5, .5, -.3125, 1.], [1., .5, .1875, 1.]])
+    s = np.array([[[u, v, 0., 1.] for v in (0., 1.)] for u in (0., 1.)])
+    target = Target(s, .001)
+    work = exact.Work(5000)
+    ranges = [np.repeat(np.array([[t], [t], [.5]]), 2, axis=1) for t in (.25, .75)]
+    windows = np.stack([refine.region(c, s, q, work) for q in ranges])
+    hits, stats = target.test(c, cad=False, limit=500, _zoom=windows)
+    assert stats['reason'] == 0 and stats['work'] <= 500
+    np.testing.assert_allclose(hits[:, :3], [[.25, .25, .5], [.75, .75, .5]], atol=1e-12)
+    stopped, info = target.test(c, cad=False, cap=1, limit=500, _zoom=windows)
+    assert stopped is None and info['reason'] != 0 and info['work'] <= 500
+    duplicate, info = target.test(c, cad=False, _zoom=windows[[0, 0]])
+    assert duplicate is None and info['reason'] != 0
+    with pytest.raises(ValueError):
+        target.test(c, _zoom=windows[:, :-1])

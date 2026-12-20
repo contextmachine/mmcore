@@ -49,3 +49,29 @@ def region(c, s, box, work, bits=12):
     if not np.isfinite(payload).all():
         raise Unknown
     return payload
+
+
+def isolate(c, s, target, info, work, cap, limit, **options):
+    from .native import REASONS
+
+    start = info
+    for bits in (12, 18):
+        windows = []
+        info = start
+        while len(windows) < min(cap, 256) and work.remaining:
+            window = region(c, s, info['stop'], work, bits=bits)
+            bounds = window[:6].reshape(3, 2)
+            if any(np.all((bounds[:, 0] <= w[1:6:2]) & (w[0:6:2] <= bounds[:, 1]))
+                   for w in windows):
+                break
+            windows.append(window)
+            points, info = target.test(c, limit=min(work.remaining, limit), cap=cap,
+                                       _zoom=np.asarray(windows), **options)
+            work.take(info['work'])
+            if points is not None:
+                return points, info
+            if REASONS[info['reason']] != 'unresolved' or info['axis'] != -1:
+                return None, info
+            if not info['owner']:
+                break
+    return None, info

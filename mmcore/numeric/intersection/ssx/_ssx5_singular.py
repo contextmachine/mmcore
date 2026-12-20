@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import comb
+from functools import lru_cache
 from typing import Callable, Optional, Sequence
 
 import numpy as np
@@ -22,14 +23,9 @@ from numpy.typing import NDArray
 from mmcore.numeric._work_budget import LatchingSpend
 from mmcore.numeric.bern import (
     bernstein_eval_nd,
-    bernstein_partial_derivative_coeffs,
     de_casteljau_split_nd,
 )
-from mmcore.numeric.intersection._deflate import (
-    bernstein_patch_derivative_s,
-    bernstein_patch_derivative_t,
-    bernstein_patch_cross_same_params,
-)
+from mmcore.numeric.intersection.ssx._ssx_kernels import evaluate4, patch_product
 
 
 # --- Roundoff margin for Bernstein hull sign tests (ledger L1) ---------------
@@ -112,40 +108,39 @@ def linear_net_4d(c0: float, coeffs: Sequence[float]) -> np.ndarray:
     return L
 
 
-def _same_param_product_vec_scalar(V: np.ndarray, s: np.ndarray) -> np.ndarray:
-    """Exact same-parameter Bernstein product of a vector patch and a scalar patch.
+@lru_cache(maxsize=128)
+def _product_weights(m, n):
+    return np.array([[comb(m-1, i) * comb(n-1, j) / comb(m+n-2, i+j)
+                      for j in range(n)] for i in range(m)])
 
-    V : vector patch, shape (mu+1, mv+1, 3), degree (mu, mv).
-    s : scalar patch, shape (nu+1, nv+1), degree (nu, nv).
 
-    Returns a vector patch of shape (mu+nu+1, mv+nv+1, 3) — the same
-    convolution identity `bernstein_patch_cross_same_params` uses for the
-    cross product (§ same (s,t), possibly different degrees, no separate
-    degree-elevation step needed), specialized to elementwise vector*scalar
-    multiplication. This is the EXACT Bernstein product; pointwise
-    coefficient multiplication would be wrong (Bernstein coefficients are
-    not closed under pointwise multiply).
-    """
-    m_u, m_v = V.shape[0] - 1, V.shape[1] - 1
-    n_u, n_v = s.shape[0] - 1, s.shape[1] - 1
-    deg_u, deg_v = m_u + n_u, m_v + n_v
-    out = np.zeros((deg_u + 1, deg_v + 1, 3), dtype=np.float64)
-    for alpha in range(deg_u + 1):
-        denom_u = comb(deg_u, alpha)
-        i_lo, i_hi = max(0, alpha - n_u), min(m_u, alpha)
-        for beta in range(deg_v + 1):
-            denom_v = comb(deg_v, beta)
-            j_lo, j_hi = max(0, beta - n_v), min(m_v, beta)
-            acc = np.zeros(3, dtype=np.float64)
-            for i in range(i_lo, i_hi + 1):
-                k = alpha - i
-                cu = comb(m_u, i) * comb(n_u, k) / denom_u
-                for j in range(j_lo, j_hi + 1):
-                    l = beta - j
-                    cv = comb(m_v, j) * comb(n_v, l) / denom_v
-                    acc += (cu * cv) * V[i, j] * s[k, l]
-            out[alpha, beta] = acc
-    return out
+def _same_param_product_vec_scalar(V, s):
+    return patch_product(V, s[..., None], _product_weights(V.shape[0], s.shape[0]),
+                         _product_weights(V.shape[1], s.shape[1]), False)
+
+
+def _normal_product(a, b):
+    return patch_product(a, b, _product_weights(a.shape[0], b.shape[0]),
+                         _product_weights(a.shape[1], b.shape[1]), True)
+
+
+def _polynomial_columns(p):
+    return (np.diff(p, axis=0) * (p.shape[0] - 1),
+            np.diff(p, axis=1) * (p.shape[1] - 1))
+
+
+def _minors(ds, dt, du, dv):
+    first = _normal_product(ds, dt)
+    second = _normal_product(du, dv)
+
+    def outer(x, y):
+        return np.einsum('ijc,klc->ijkl', x, y)
+
+    return outer(dt, second), outer(ds, second), -outer(first, dv), -outer(first, du)
+
+
+def polynomial_minors(first, second):
+    return _minors(*_polynomial_columns(first), *_polynomial_columns(second))
 
 
 def sigma_normal_net(S: np.ndarray, rational: bool) -> np.ndarray:
@@ -173,7 +168,7 @@ def sigma_normal_net(S: np.ndarray, rational: bool) -> np.ndarray:
     which is a polynomial (Bernstein-representable) vector field — this is
     what this branch returns. Built from exact same-parameter Bernstein
     products (`_same_param_product_vec_scalar` for vector*scalar,
-    `bernstein_patch_cross_same_params` for the final cross product); both
+    `_normal_product` for the final cross product); both
     terms of each factor come out to identical degree automatically (the
     same-parameter product's result degree is the sum of the operand
     degrees, which is order-independent), so no separate degree-matching
@@ -199,20 +194,11 @@ def sigma_normal_net(S: np.ndarray, rational: bool) -> np.ndarray:
             P = S
         else:
             raise ValueError(f"expected a trailing dim of 3 or 4, got {S.shape[-1]}")
-        Pa = bernstein_patch_derivative_s(P.tolist())
-        Pb = bernstein_patch_derivative_t(P.tolist())
-        return np.asarray(bernstein_patch_cross_same_params(Pa, Pb), dtype=np.float64)
+        return _normal_product(*_polynomial_columns(P))
 
     if S.shape[-1] != 4:
         raise ValueError("sigma_normal_net(rational=True) requires a homogeneous (m,n,4) net")
-    P, w = S[..., :-1], S[..., -1]
-    Pa = bernstein_partial_derivative_coeffs(P, axis=0)
-    Pb = bernstein_partial_derivative_coeffs(P, axis=1)
-    wa = bernstein_partial_derivative_coeffs(w[..., None], axis=0)[..., 0]
-    wb = bernstein_partial_derivative_coeffs(w[..., None], axis=1)[..., 0]
-    A = _same_param_product_vec_scalar(Pa, w) - _same_param_product_vec_scalar(P, wa)
-    B = _same_param_product_vec_scalar(Pb, w) - _same_param_product_vec_scalar(P, wb)
-    return np.asarray(bernstein_patch_cross_same_params(A.tolist(), B.tolist()), dtype=np.float64)
+    return _normal_product(*_rational_jacobian_numerator_columns(S))
 
 
 def _rational_jacobian_numerator_columns(S_h: np.ndarray):
@@ -238,10 +224,8 @@ def _rational_jacobian_numerator_columns(S_h: np.ndarray):
             "_rational_jacobian_numerator_columns requires a homogeneous "
             f"(m+1, n+1, 4) control net (got shape {S_h.shape})")
     P, w = S_h[..., :-1], S_h[..., -1]
-    Pa = bernstein_partial_derivative_coeffs(P, axis=0)
-    Pb = bernstein_partial_derivative_coeffs(P, axis=1)
-    wa = bernstein_partial_derivative_coeffs(w[..., None], axis=0)[..., 0]
-    wb = bernstein_partial_derivative_coeffs(w[..., None], axis=1)[..., 0]
+    Pa, Pb = _polynomial_columns(P)
+    wa, wb = _polynomial_columns(w)
     col_a = (_same_param_product_vec_scalar(Pa, w)
              - _same_param_product_vec_scalar(P, wa))
     col_b = (_same_param_product_vec_scalar(Pb, w)
@@ -250,28 +234,8 @@ def _rational_jacobian_numerator_columns(S_h: np.ndarray):
 
 
 def minors_Tpsi_rational(S1_h: np.ndarray, S2_h: np.ndarray):
-    """TPsi minor nets for genuinely RATIONAL surface input (ledger L9).
-
-    The polynomial path (`minors_Tpsi_from_control_nets` on dehomogenized
-    control points) is WRONG for non-uniform weights: the Bernstein net of
-    per-control-point quotients P/w is NOT the rational surface R = P/w, so
-    its derivatives — hence its minors — describe a different surface pair.
-
-    Instead build the true rational Jacobian's NUMERATOR columns via the
-    quotient rule (`_rational_jacobian_numerator_columns`) and form the four
-    minors from them (`minors_from_column_nets`). Each numerator minor equals
-    the corresponding true rational minor times a strictly positive
-    power-of-W factor (W1, W2 > 0 for valid weights), so it shares the true
-    minor's zero set AND sign structure — exactly what every consumer needs
-    (hull gates, sign-definiteness certificates, monotonicity, deflation
-    zero-finding). Returns nested-list nets, same container type as
-    `minors_Tpsi_from_control_nets`.
-    """
-    from mmcore.numeric.intersection._deflate import minors_from_column_nets
-    A_s, A_t = _rational_jacobian_numerator_columns(S1_h)
-    B_u, B_v = _rational_jacobian_numerator_columns(S2_h)
-    return minors_from_column_nets(
-        A_s.tolist(), A_t.tolist(), B_u.tolist(), B_v.tolist())
+    return _minors(*_rational_jacobian_numerator_columns(S1_h),
+                   *_rational_jacobian_numerator_columns(S2_h))
 
 
 @dataclass(frozen=True, eq=False)
@@ -309,23 +273,14 @@ class BoxNet:
 
 @dataclass(frozen=True, eq=False)
 class VectorBoxNet(BoxNet):
-    """A BUNDLE of scalar nets sharing one tensor shape (trailing value dim
-    of size k): semantically identical to k separate `BoxNet`s over the
-    same axes — the box survives only if EVERY component's hull contains 0,
-    so exclusion fires when ANY component excludes. Bundling exists purely
-    to cut per-box split cost (one de Casteljau call instead of k; measured
-    on the off-curve tangent enumeration's tube flood, net splitting was
-    the dominant per-box cost). Splits preserve the subclass.
-    """
+    scale: float = 0.
 
     def excludes_zero(self) -> bool:
-        # Per-component L1 roundoff margin — semantically identical to
-        # `hull_excludes_zero` on each of the k bundled scalar nets.
         c = self.coeffs
         flat = c.reshape(-1, c.shape[-1])
         mn = flat.min(axis=0)
         mx = flat.max(axis=0)
-        m = _HULL_MARGIN_K_EPS * np.maximum(mx, -mn)   # K * eps * max|c| per component
+        m = _HULL_MARGIN_K_EPS * np.maximum(self.scale, np.maximum(mx, -mn))
         return bool(np.any((mn > m) | (mx < -m)))
 
     def split(self, global_axis: int, t: float = 0.5):
@@ -333,7 +288,7 @@ class VectorBoxNet(BoxNet):
             return self, self
         d = self.axes.index(global_axis)
         lo, hi = de_casteljau_split_nd(self.coeffs, axis=d, t=t)
-        return VectorBoxNet(lo, self.axes), VectorBoxNet(hi, self.axes)
+        return VectorBoxNet(lo, self.axes, self.scale), VectorBoxNet(hi, self.axes, self.scale)
 
 
 @dataclass(frozen=True, eq=False)
@@ -384,6 +339,7 @@ def solve_zero_dim(
     charge_box: Optional[Callable[[int], bool]] = None,
     # shared outer budget: charge_box(1) must approve BEFORE a box is processed
     max_results: Optional[int] = None,
+    defer_newton: bool = False,
 ):
     """All isolated solutions of {net_i = 0} in `box`.
 
@@ -498,6 +454,19 @@ def solve_zero_dim(
                     return True
         return False
 
+    def _refine(bounds):
+        mid = np.array([0.5 * (lo + hi) for lo, hi in bounds])
+        sol = newton(mid)
+        if sol is None:
+            return False
+        sol = np.asarray(sol, dtype=np.float64)
+        if not all(lo - 1e-12 <= sol[i] <= hi + 1e-12 for i, (lo, hi) in enumerate(bounds)):
+            return False
+        if not _dup(sol):
+            sols.append(sol)
+        return True
+
+    deferred = []
     if priority is None:
         pending = [(tuple(box), list(nets))]
         _push = pending.append
@@ -533,24 +502,29 @@ def solve_zero_dim(
             if skip_newton is None:
                 cells += 1
             continue
-        box_has_root_witness = False
-        if skip_newton is None or not skip_newton(bx):
-            cells += 1
-            mid = np.array([0.5 * (lo + hi) for lo, hi in bx])
-            sol = newton(mid)
-            if sol is not None:
-                sol = np.asarray(sol, dtype=np.float64)
-                inside = all(bx[i][0] - 1e-12 <= sol[i] <= bx[i][1] + 1e-12 for i in range(4))
-                if inside:
-                    box_has_root_witness = True
-                    if not _dup(sol):
-                        sols.append(sol)
         # split the axis with the largest span in units of its OWN ptol —
         # with heterogeneous per-axis ptols the absolutely-widest axis can
         # already be resolved while a tighter-ptol axis is still orders of
         # magnitude above its floor
         ratios = [(hi - lo) / float(ptol[i]) for i, (lo, hi) in enumerate(bx)]
         widest = int(np.argmax(ratios))
+        box_has_root_witness = False
+        if skip_newton is None or not skip_newton(bx):
+            cells += 1
+            if defer_newton and ratios[widest] > 1.0 and cells + len(pending) + 2 < max_cells:
+                deferred.append(bx)
+            else:
+                if defer_newton:
+                    defer_newton = False
+                    for earlier in deferred:
+                        _refine(earlier)
+                        if max_results is not None and len(sols) >= max_results:
+                            break
+                    deferred.clear()
+                    if max_results is not None and len(sols) >= max_results:
+                        _push((bx, bnets))
+                        break
+                box_has_root_witness = _refine(bx)
         if ratios[widest] <= 1.0:
             floor_boxes += 1
             if not box_has_root_witness:
@@ -621,12 +595,6 @@ def phi_loop_seeds(S1_h, S2_h, T_nets, psi_rows, t_idx, atol, ptol,
     G = psi_vector_net(S1_h, S2_h)
     Tk = np.asarray(T_nets[t_idx], dtype=np.float64)[..., None]
     # T_k partial-derivative nets, once (NOT per Newton iteration)
-    dTk = [bernstein_partial_derivative_coeffs(Tk, axis=ax) for ax in range(4)]
-
-    def _eval_nd(net, x):
-        # bernstein_eval_nd returns a shape-(1,) array (value dim kept)
-        from mmcore.numeric.bern import bernstein_eval_nd
-        return float(bernstein_eval_nd(net, x).item())
 
     def newton_factory(axis, value):
         def newton(x0):
@@ -635,13 +603,14 @@ def phi_loop_seeds(S1_h, S2_h, T_nets, psi_rows, t_idx, atol, ptol,
                 p1, du1, dv1 = eval_surface_d1(S1_h, x[0], x[1], rational=True)
                 p2, du2, dv2 = eval_surface_d1(S2_h, x[2], x[3], rational=True)
                 psi = p1 - p2
-                tval = _eval_nd(Tk, x)
+                values = evaluate4(Tk, x, True)[:, 0]
+                tval = values[0]
                 F = np.array([psi[psi_rows[0]], psi[psi_rows[1]], tval,
                               x[axis] - value])
                 if np.linalg.norm(F) < 1e-11:
                     return np.clip(x, 0.0, 1.0)
                 Jpsi = np.column_stack([du1, dv1, -du2, -dv2])
-                grad_t = np.array([_eval_nd(dTk[ax], x) for ax in range(4)])
+                grad_t = values[1:]
                 J = np.vstack([Jpsi[psi_rows[0]], Jpsi[psi_rows[1]], grad_t,
                                np.eye(4)[axis]])
                 A = J.T @ J + 1e-12 * np.eye(4)
@@ -663,8 +632,7 @@ def phi_loop_seeds(S1_h, S2_h, T_nets, psi_rows, t_idx, atol, ptol,
     boxes_processed = 0
     solve_calls = 0
     for axis in range(4):
-        nets = [BoxNet(G[..., k:k + 1], axes=(0, 1, 2, 3)) for k in range(3)]
-        nets.append(BoxNet(Tk, axes=(0, 1, 2, 3)))
+        nets = [VectorBoxNet(G, axes=(0, 1, 2, 3)), BoxNet(Tk, axes=(0, 1, 2, 3))]
         nets.append(BoxNet(linear_net_4d(-0.5, tuple(np.eye(4)[axis])),
                            axes=(0, 1, 2, 3)))
         ax_stats = {}
@@ -753,8 +721,50 @@ def _connected_one_dim(sols, newton, ptol) -> bool:
     return tested > 0 and 2 * connected >= tested
 
 
+def _known_cusp_curve(normal, source, other, which, records, atol, ptol, stations):
+    from mmcore.numeric._bezier_common import eval_surface
+    from mmcore.numeric._bern_homog import bernstein_basis_fast
+    from mmcore.numeric.intersection.ssx._ssx_support import project_uv, regular_projection
+
+    start = 2 * (which-1)
+    if not regular_projection(other, []):
+        return None
+    for record in records:
+        if record.kind != 'cusp_curve' or record.surface != which or record.samples is None:
+            continue
+        samples = np.asarray(record.samples)
+        if len(samples) < 2:
+            continue
+        for axis in (0, 1):
+            fixed = samples[:, start+axis]
+            free = samples[:, start+1-axis]
+            if not (np.all(fixed == fixed[0]) and free.min() == 0. and free.max() == 1.
+                    and np.all(np.diff(free) > 0.)):
+                continue
+            field = np.moveaxis(normal, axis, 0)
+            level = bernstein_basis_fast(len(field)-1, fixed[0]) @ field.reshape(len(field), -1)
+            noise = _HULL_MARGIN_K_EPS * np.max(abs(normal))
+            if np.max(abs(level)) > noise:
+                continue
+            slopes = (len(field)-1)*np.diff(field, axis=0).reshape(-1, 3)
+            if not len(slopes):
+                continue
+            lower = max(np.max(slopes.min(axis=0)), -np.min(slopes.max(axis=0)))
+            if not lower > 2.*len(field)*noise + 2.*noise/ptol[start+axis]:
+                continue
+            cloud = np.column_stack([np.interp(stations, free, column) for column in samples.T])
+            for q in cloud:
+                point = eval_surface(source, *q[start:start+2], rational=True)
+                uv = q[2-start:4-start]
+                project_uv(other, uv, point)
+                if not np.linalg.norm(point-eval_surface(other, *uv, rational=True)) <= atol:
+                    return None
+            return record, cloud
+    return None
+
+
 def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
-            charge_box=None, stats=None):
+            charge_box=None, stats=None, known=()):
     """Global C1 detection (paper Fig. 5): parameterization cusps ON the SSI.
 
     A C1 singularity is a point of the intersection curve where one
@@ -791,7 +801,7 @@ def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
 
     out: list = []
     curve_flag = False
-    G = psi_vector_net(S1_h, S2_h)
+    G = None
     cells_remaining = max(0, int(max_cells))
     cells_processed = 0
     boxes_processed = 0
@@ -804,7 +814,7 @@ def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
         # input): unit weights take the exact polynomial branch on the
         # Cartesian part; genuinely rational input takes the
         # homogeneous-numerator branch (zeros coincide, w > 0).
-        if np.allclose(Sh[..., -1], 1.0, rtol=0.0, atol=1e-14):
+        if np.all(Sh[..., -1] == 1.0):
             N = sigma_normal_net(np.ascontiguousarray(Sh[..., :-1]), rational=False)
         else:
             N = sigma_normal_net(Sh, rational=True)
@@ -815,10 +825,35 @@ def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
         if any(hull_excludes_zero(N[..., c]) for c in range(3)):
             continue
 
-        nets = [BoxNet(G[..., k:k + 1], axes=(0, 1, 2, 3)) for k in range(3)]
-        nets += [BoxNet(np.ascontiguousarray(N[..., c:c + 1]), axes=axes2)
-                 for c in range(3)]
+        controls = N.reshape(-1, 3)
+        direction = controls.mean(axis=0)
+        margin = _HULL_MARGIN_K_EPS * float(np.abs(N).max()) * float(np.abs(direction).sum())
+        if np.min(controls @ direction) > margin:
+            continue
+        if known:
+            stations = np.arange(1, 32, 2) / 32.
+            cost = len(stations) + (N.size + sum(np.size(x.samples) for x in known)) // 128
+            if cost > cells_remaining:
+                any_exhausted = incomplete = True
+                break
+            if charge_box is not None and not charge_box(cost):
+                any_exhausted = incomplete = external_budget_exhausted = True
+                break
+            cells_remaining -= cost
+            cells_processed += cost
+            other = S2_h if which == 1 else S1_h
+            match = _known_cusp_curve(N, Sh, other, which, known, atol, ptol4, stations)
+            if match is not None:
+                curve_flag = True
+                record, samples = match
+                out.append({"surface": which, "curve_samples": samples, "covered_by": record})
+                continue
+        if G is None:
+            G = psi_vector_net(S1_h, S2_h)
+        from mmcore.numeric.intersection.ssx._ssx_bernstein_clip import residual_coordinate_scale
         nscale = float(np.abs(N).max())
+        nets = [VectorBoxNet(G, axes=(0, 1, 2, 3), scale=residual_coordinate_scale(S1_h, S2_h)),
+                VectorBoxNet(N, axes=axes2, scale=nscale)]
         if nscale <= 0.0:
             # Sigma identically zero — a globally degenerate parameterization
             # (e.g. a surface collapsed to a curve). Not a meaningful cusp
@@ -889,8 +924,7 @@ def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
                 p1, du1, dv1 = eval_surface_d1(S1_h, x[0], x[1], rational=True)
                 p2, du2, dv2 = eval_surface_d1(S2_h, x[2], x[3], rational=True)
                 psi = p1 - p2
-                _, dua, dvb = eval_surface_d1(_Sh, x[_axes[0]], x[_axes[1]],
-                                              rational=True)
+                dua, dvb = (du1, dv1) if _axes == (0, 1) else (du2, dv2)
                 Nv = np.cross(dua, dvb)
                 if (np.linalg.norm(psi) < 1e-10
                         and _sigma_zero(x)):
@@ -935,6 +969,7 @@ def c1_pass(S1_h, S2_h, atol, ptol4, max_cells=20000,
         solve_stats = {}
         sols, exhausted = solve_zero_dim(nets, newton, ptol4,
                                          max_cells=solve_allowance,
+                                         defer_newton=True,
                                          max_results=64,
                                          dedup_xyz=_xyz, atol=atol,
                                          charge_box=charge_box,
@@ -1076,6 +1111,30 @@ def _c3_same_hit(stuv_a, mate_a, xyz_a, stuv_b, mate_b, xyz_b, atol, ptol4):
     return False
 
 
+def _segment_distance(p1, p2, q1, q2):
+    d1, d2, r = p2-p1, q2-q1, p1-q1
+    a, e, f = d1 @ d1, d2 @ d2, d2 @ r
+    if not a > 0.:
+        s = 0.
+        t = float(np.clip(f/e, 0., 1.)) if e > 0. else 0.
+    else:
+        c = d1 @ r
+        if not e > 0.:
+            t, s = 0., float(np.clip(-c/a, 0., 1.))
+        else:
+            normal = np.cross(d1, d2)
+            denom = normal @ normal
+            b = d1 @ d2
+            s = (float(np.clip((np.cross(d2, r) @ normal)/denom, 0., 1.))
+                 if denom > 0. else 0.)
+            t = (b*s+f)/e
+            if t < 0.:
+                t, s = 0., float(np.clip(-c/a, 0., 1.))
+            elif t > 1.:
+                t, s = 1., float(np.clip((b-c)/a, 0., 1.))
+    return float(np.linalg.norm(r+s*d1-t*d2)), s, t
+
+
 def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
             max_work=250_000, charge_work=None, stats=None):
     """Post-trace C3 detection: crossing branch segments -> square 6-var
@@ -1147,24 +1206,6 @@ def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
                 incomplete=bool(_ledger.exhausted),
             )
 
-    def seg_dist(p1, p2, q1, q2):
-        d1 = p2 - p1; d2 = q2 - q1; r = p1 - q1
-        a = d1 @ d1; e = d2 @ d2; f = d2 @ r
-        if a < 1e-30 and e < 1e-30:
-            return float(np.linalg.norm(r)), 0.0, 0.0
-        if a < 1e-30:
-            s_ = 0.0; t_ = float(np.clip(f / e, 0.0, 1.0))
-        else:
-            c = d1 @ r
-            if e < 1e-30:
-                t_ = 0.0; s_ = float(np.clip(-c / a, 0.0, 1.0))
-            else:
-                b = d1 @ d2; den = a * e - b * b
-                s_ = float(np.clip((b * f - c * e) / den, 0.0, 1.0)) if den > 1e-30 else 0.0
-                t_ = float(np.clip((b * s_ + f) / e, 0.0, 1.0))
-        cp1 = p1 + s_ * d1; cp2 = q1 + t_ * d2
-        return float(np.linalg.norm(cp1 - cp2)), s_, t_
-
     def newton6(z0, Sa_h, Sb_h, guard_ptol):
         # z = (a1,a2, b1,b2, c1,c2): solve {Ra(a) = Rb(c), Ra(b) = Rb(c)}.
         # (a1,a2) and (b1,b2) are the DOUBLED-side preimages on Sa; (c1,c2)
@@ -1221,15 +1262,6 @@ def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
                          eval_surface(S1_h, z[4], z[5], rational=True)))
         return hits
 
-    # --- vectorized AABB broadphase over ALL branch segments -------------
-    # bez_ssx runs this pass UNCONDITIONALLY whenever a collision is
-    # possible (ledger L8 removed the unsound per-cell Theorem-3 gate), so
-    # this search must be cheap when there is nothing to find. One numpy
-    # broadcast tests every segment pair's 2.5*atol-inflated AABB overlap
-    # (pairwise 5*atol — matching the seg_dist window, ledger L23); the
-    # exact seg_dist + Newton run only on survivors (measured: a couple of
-    # ms at M ~ 500 segments vs ~0.5 s for the plain O(M^2) Python loop;
-    # 0 pairs on coverage case 10's 115 well-separated segments).
     found: list = []
     segs_a, segs_b, seg_s4a, seg_s4b, seg_branch, seg_idx = [], [], [], [], [], []
     for bi, b in enumerate(branches):
@@ -1287,7 +1319,7 @@ def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
     def _process_pair(k, l):
         if not _spend(1):
             return
-        d, s_, t_ = seg_dist(A[k], B[k], A[l], B[l])
+        d, s_, t_ = _segment_distance(A[k], B[k], A[l], B[l])
         if d > 5.0 * atol:          # ledger L23 (was 2*atol, below the
             return                  # 4*atol worst-case chord-pair gap)
         a4 = (1 - s_) * S4a[k] + s_ * S4b[k]
@@ -1317,18 +1349,19 @@ def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
             found.append({"stuv": stuv, "stuv_mate": mate, "xyz": xyz,
                           "links": links})
 
-    # Stream bounded square tiles of the upper triangle.  The old code
-    # appended every surviving pair from every Mx1024 broadcast and only
-    # then began exact work, so a dense polyline could allocate O(M^2)
-    # memory before any soft limit had a chance to fire.  Each tile is
-    # charged *before* its AABB broadcast; denial leaves it wholly
-    # unprocessed and therefore makes the returned hit set explicitly
-    # partial.
-    block = 256
+    block = 64
+    starts = np.arange(0, M, block)
+    lower = np.minimum.reduceat(lo, starts, axis=0)
+    upper = np.maximum.reduceat(hi, starts, axis=0)
     stop = False
-    for r0 in range(0, M, block):
+    for row, start in enumerate(starts):
+        r0 = int(start)
         r1 = min(r0 + block, M)
-        for c0 in range(r0, M, block):
+        if not _spend((len(starts)-row+127)//128):
+            break
+        possible = np.all((lower[row:] <= upper[row]) & (upper[row:] >= lower[row]), axis=1)
+        for begin in starts[row:][possible]:
+            c0 = int(begin)
             c1 = min(c0 + block, M)
             nr, nc = r1 - r0, c1 - c0
             pair_count = (nr * (nr - 1) // 2
@@ -1346,11 +1379,10 @@ def c3_pass(S1_h, S2_h, branches, atol, ptol4, *,
                 break
             pairs_processed += pair_count
 
-            ov = np.all(
-                (lo[r0:r1, None, :] <= hi[None, c0:c1, :])
-                & (lo[None, c0:c1, :] <= hi[r0:r1, None, :]),
-                axis=2,
-            )
+            ov = np.ones((nr, nc), dtype=bool)
+            for axis in (0, 1, 2):
+                ov &= lo[r0:r1, None, axis] <= hi[None, c0:c1, axis]
+                ov &= hi[r0:r1, None, axis] >= lo[None, c0:c1, axis]
             ki, li = np.nonzero(ov)
             ki = ki + r0
             li = li + c0

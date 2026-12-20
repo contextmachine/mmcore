@@ -122,12 +122,15 @@ unspent balance. Its Newton and projection loops stop on an accepted
 step that leaves every parameter unchanged.
 
 Explicit `max_depth`, `tolerance_tier=False`, source residual proofs, small
-budgets and collapsed curves use the parametric solver directly.
-For SSX, a boundary control row or column confined to a tolerance ball
-around its first point selects the conservative path for that job.
-This preserves the existing singular search and its partial status
-on pinched patches. It does not resolve the cone apex or change the
-SSX chord sampling policy.
+budgets and collapsed curves use the parametric solver directly in standalone
+CSX. A precision retry can recenter several disjoint parameter boxes. The
+native search checks separation before accepting any additional box and
+continues searching the complement.
+
+[SSX](general_ssx.md) selects the solver per face. A collapsed edge can be
+handled as a point with a free parameter when a distance bound verifies a
+unique target preimage. Other edges on the same pair can still use the
+implicit filter. The remaining SSX search budget pays for every attempt.
 
 ## Reproducing the comparison
 
@@ -149,6 +152,8 @@ the records, status, budget and original-operand distances outside the
 timed call. It reports the sum of per-case median times and per-query
 percentiles. The SSX option runs the seven surface pairs three times and
 checks branch type, closure, point count, status and vertex residuals.
+It also checks that the terminal arc of case 10 reaches the domain boundary.
+The old extra point was an endpoint of that arc.
 
 The optional `--smlib` comparison expects a local `_smlib_bridge` exposing
 `csx(curve_dict, surface_dict, tolerance)`. It times the complete batch of

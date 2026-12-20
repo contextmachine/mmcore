@@ -235,14 +235,10 @@ def to_homogeneous_2d(control_points, weights):
     Returns:
         Array of homogeneous control points (MxNx(D+1)) where last column is weight
     """
-    dim = control_points.shape[-1]
-    result = np.zeros((control_points.shape[0], control_points.shape[1], dim + 1))
-    for i in range(control_points.shape[0]):
-        for j in range(control_points.shape[1]):
-            # Multiply xyz by weight
-            result[i, j, :-1] = control_points[i, j] * weights[i, j]
-            # Store weight as last coordinate
-            result[i, j, -1] = weights[i, j]
+    weights = np.asarray(weights).reshape(control_points.shape[:-1])
+    result = np.empty(control_points.shape[:-1] + (control_points.shape[-1] + 1,))
+    result[..., :-1] = control_points * weights[..., None]
+    result[..., -1] = weights
     return result
 
 
@@ -257,16 +253,9 @@ def from_homogeneous_2d(homogeneous_points):
         - control_points: Array of control points (MxNxD)
         - weights: Array of weights (MxN)
     """
-    _cpt = np.asarray(homogeneous_points)
-    weights = np.ascontiguousarray(_cpt[..., -1])
-    dim = _cpt.shape[2] - 1
-
-    control_points = np.zeros((_cpt.shape[0], _cpt.shape[1], dim))
-    for i in range(_cpt.shape[0]):
-        for j in range(_cpt.shape[1]):
-            # Divide homogeneous coordinates by weight
-            control_points[i, j] = _cpt[i, j, :-1] / _cpt[i, j, -1]
-
+    data = np.asarray(homogeneous_points)
+    weights = np.ascontiguousarray(data[..., -1])
+    control_points = np.asarray(data[..., :-1] / weights[..., None], dtype=np.float64)
     return np.ascontiguousarray(control_points), weights
 
 

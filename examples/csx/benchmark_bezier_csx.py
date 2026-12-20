@@ -107,7 +107,7 @@ def surface_pairs(repeats):
         "case7": ([True], 0),
         "case8": ([False], 0),
         "case9": ([False, False], 0),
-        "case10": ([False, False], 1),
+        "case10": ([False, False], 0),
         "case11": ([True], 0),
     }
     times = {}
@@ -123,6 +123,14 @@ def surface_pairs(repeats):
             assert not result["singularities"] and not result["overlap_regions"]
             assert all(b.kind == "transversal" for b in result["branches"])
             assert (sorted(b.closed for b in result["branches"]), len(result["points"])) == expected[case.name]
+            if case.name == "case10":
+                terminal = min(result["branches"], key=lambda br: br.curve[0][:, 0].min())
+                q, xyz = terminal.curve
+                assert 0. in (q[0, 0], q[-1, 0])
+                endpoint = int(np.argmax(q[:, 3]))
+                assert endpoint in (0, len(q)-1) and q[endpoint, 3] == 1.
+                np.testing.assert_allclose(xyz[endpoint], [39.66180486, -64.58301224, 2.55052199],
+                                           atol=1e-6, rtol=0.)
             stations = [(p.stuv, p.xyz) for p in result["points"]]
             for branch in result["branches"]:
                 stations.extend(zip(*branch.curve))

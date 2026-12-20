@@ -20,68 +20,58 @@ class _HullPatch:
     weights: np.ndarray
 
 
-def _split_hull(patch):
-    """Return two positive-weight midpoint hulls, or decline refinement.
-
-    Normalizing all weights by their maximum preserves rational geometry and
-    prevents multiplying Cartesian coordinates by weights larger than one.
-    Subnormal normalized weights are declined before homogeneous arithmetic.
-    """
-    points = np.asarray(patch.control_points, dtype=float)
-    weights = np.asarray(patch.weights, dtype=float)
-    if (points.ndim != 3 or points.shape[-1] != 3
-            or weights.shape != points.shape[:2]
-            or not weights.size or not np.isfinite(points).all()
-            or not np.isfinite(weights).all() or np.any(weights <= 0.)):
-        return None
+def _split_hulls(patches):
+    points = np.stack([np.asarray(p.control_points, dtype=float) for p in patches])
+    weights = np.stack([np.asarray(p.weights, dtype=float) for p in patches])
+    result = [None] * len(patches)
+    if (points.ndim != 4 or points.shape[-1] != 3 or weights.shape != points.shape[:3]
+            or not weights.size or max(weights.shape[1:]) < 2):
+        return result
     with np.errstate(over='ignore', invalid='ignore', divide='ignore', under='ignore'):
-        weights = weights / weights.max()
-        if not np.isfinite(weights).all() or np.any(weights < np.finfo(float).tiny):
-            return None
-        degree = np.array(points.shape[:2], dtype=int) - 1
-        if not np.any(degree > 0):
-            return None
-        scaled = points / max(1., float(np.max(np.abs(points))))
-        curvature = np.zeros(2)
-        for axis in range(2):
-            if degree[axis] >= 2:
-                difference = np.diff(scaled, n=2, axis=axis)
-                curvature[axis] = (degree[axis] * (degree[axis] - 1)
-                                   * np.max(np.linalg.norm(difference, axis=-1)))
-        if np.any(curvature > 0.):
-            axis = int(np.argmax(curvature))
-        else:
-            lengths = [float(np.max(np.linalg.norm(np.diff(scaled, axis=a), axis=-1)))
-                       if degree[a] else -1. for a in range(2)]
-            axis = int(np.argmax(lengths))
-        # Midpoint de Casteljau is quadratic in the split degree. A large
-        # single-span input must not spend unbounded setup work here before
-        # the narrow phase can apply its own allowance.
-        if points.shape[axis] * weights.size > _MAX_SPLIT_WORK:
-            return None
-        homogeneous = np.concatenate((points * weights[..., None], weights[..., None]), axis=-1)
-        if not np.isfinite(homogeneous).all():
-            return None
-        work = np.moveaxis(homogeneous, axis, 0)
-        left, right = [work[0].copy()], [work[-1].copy()]
-        while len(work) > 1:
-            # Half before addition also handles finite coordinates near the
-            # largest representable value without overflowing their sum.
-            work = .5 * work[:-1] + .5 * work[1:]
-            left.append(work[0].copy())
-            right.append(work[-1].copy())
-        children = []
-        for controls in (left, right[::-1]):
-            net = np.moveaxis(np.stack(controls), 0, axis)
+        valid = (np.isfinite(points).all(axis=(1, 2, 3)) & np.isfinite(weights).all(axis=(1, 2))
+                 & (weights > 0.).all(axis=(1, 2)))
+        weights = weights / weights.max(axis=(1, 2), keepdims=True)
+        valid &= (weights >= np.finfo(float).tiny).all(axis=(1, 2))
+        scale = np.maximum(1., np.max(np.abs(points), axis=(1, 2, 3), keepdims=True))
+        scaled = points / scale
+        curvature = np.zeros((len(patches), 2))
+        length = np.full_like(curvature, -1.)
+        for axis in (0, 1):
+            degree = weights.shape[1+axis] - 1
+            if degree:
+                first = np.diff(scaled, axis=1+axis)
+                length[:, axis] = np.linalg.norm(first, axis=-1).max(axis=(1, 2))
+            if degree >= 2:
+                second = np.diff(first, axis=1+axis)
+                curvature[:, axis] = (degree * (degree-1)
+                                      * np.linalg.norm(second, axis=-1).max(axis=(1, 2)))
+        axes = np.where(np.any(curvature > 0., axis=1),
+                        np.argmax(curvature, axis=1), np.argmax(length, axis=1))
+        for axis in (0, 1):
+            selected = np.flatnonzero(valid & (axes == axis))
+            if not len(selected) or points.shape[1+axis]*weights[0].size > _MAX_SPLIT_WORK:
+                continue
+            w = weights[selected, ..., None]
+            homogeneous = np.concatenate((points[selected] * w, w), axis=-1)
+            work = np.moveaxis(homogeneous, 1+axis, 0)
+            left, right = [work[0]], [work[-1]]
+            while len(work) > 1:
+                work = .5 * work[:-1] + .5 * work[1:]
+                left.append(work[0])
+                right.append(work[-1])
+            net = np.moveaxis(np.stack((left, right[::-1])), 1, 2+axis)
             child_weights = net[..., -1]
-            if (not np.isfinite(net).all()
-                    or np.any(child_weights < np.finfo(float).tiny)):
-                return None
             child_points = net[..., :3] / child_weights[..., None]
-            if not np.isfinite(child_points).all():
-                return None
-            children.append(_HullPatch(child_points, child_weights))
-    return tuple(children)
+            ok = ((child_weights >= np.finfo(float).tiny).all(axis=(0, 2, 3))
+                  & np.isfinite(child_points).all(axis=(0, 2, 3, 4)))
+            for pos in np.flatnonzero(ok):
+                result[selected[pos]] = tuple(_HullPatch(x[pos], v[pos])
+                                              for x, v in zip(child_points, child_weights))
+    return result
+
+
+def _split_hull(patch):
+    return _split_hulls([patch])[0]
 
 
 def _refine_patch_pairs(patches1, patches2, pairs, atol, *, filter_hulls,
@@ -121,17 +111,24 @@ def _refine_patch_pairs(patches1, patches2, pairs, atol, *, filter_hulls,
     protected = set()
     cached_children = comparisons = completed_depth = 0
 
-    def children(side, index):
+    def children(side, index, position):
         nonlocal cached_children
         if index not in caches[side]:
-            split = _split_hull(nodes[side][index])
-            if split is None:
-                caches[side][index] = (index,)
-            else:
-                start = len(nodes[side])
-                nodes[side].extend(split)
-                caches[side][index] = (start, start + 1)
-                cached_children += 2
+            patch = nodes[side][index]
+            count = min(_PAIR_BATCH_SIZE, max(1, _MAX_SPLIT_WORK // patch.weights.size))
+            candidates = active[position:min(position+count, _MAX_CHILD_PAIRS)]
+            ids = dict.fromkeys(item[side] for item in candidates
+                                if item[side] not in caches[side]
+                                and nodes[side][item[side]].weights.shape == patch.weights.shape)
+            ids[index] = None
+            for key, split in zip(ids, _split_hulls([nodes[side][i] for i in ids])):
+                if split is None:
+                    caches[side][key] = (key,)
+                else:
+                    start = len(nodes[side])
+                    nodes[side].extend(split)
+                    caches[side][key] = (start, start + 1)
+                    cached_children += 2
         return caches[side][index]
 
     for depth in range(1, depth_limit + 1):
@@ -160,7 +157,7 @@ def _refine_patch_pairs(patches1, patches2, pairs, atol, *, filter_hulls,
         for position, (a, b, owner) in enumerate(active):
             if owner in protected:
                 continue
-            ca, cb = children(0, a), children(1, b)
+            ca, cb = children(0, a, position), children(1, b, position)
             count = len(ca) * len(cb)
             if level_comparisons + count > _MAX_CHILD_PAIRS:
                 protected.update(item[2] for item in active[position:])

@@ -268,6 +268,8 @@ def newton_ccx(
             if float(np.dot(Gn, Gn)) <= g2:
                 last_du = un - u
                 last_dv = vn - v
+                if un == u and vn == v:
+                    return un, vn, Gn, (last_du, last_dv)
                 u, v = un, vn
                 accepted = True
                 break

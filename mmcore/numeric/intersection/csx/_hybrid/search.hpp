@@ -46,6 +46,22 @@ struct Search {
         throw Abort{Unresolved};
     }
     Box owner{};
+    int zoom_count = 0;
+    std::vector<Box> previous;
+    bool covered(const Box &b) const {
+        if (in(b, owner))
+            return true;
+        for (const auto &box : previous)
+            if (in(b, box))
+                return true;
+        return false;
+    }
+    bool disjoint(const Box &b) const {
+        for (const auto &box : previous)
+            if (!separate(b, box))
+                return false;
+        return true;
+    }
     bool save_contact(const Box &box, int axis) {
         if (!endpoints || endpoint_active || stats.roots >= cap)
             return false;
@@ -192,7 +208,7 @@ struct Search {
         if (depth > depthLimit)
             throw Abort{face ? Boundary : Unresolved};
         for (int round = 0; round < 12; round++) {
-            if (!face && endpoint_active && in(b, owner))
+            if (!face && endpoint_active && covered(b))
                 return;
             stats.last[6] = axis;
             stats.last[7] = endpoint_active;
@@ -226,9 +242,9 @@ struct Search {
                     Box rem;
                     for (int i = 0; i < 3; i++)
                         rem[i] = world(b[i], clipped[i]);
-                    if (in(rem, owner))
+                    if (covered(rem))
                         return;
-                    allow = separate(rem, owner);
+                    allow = separate(rem, owner) && disjoint(rem);
                 }
                 if (kind == 1 && allow) {
                     if (representative(cc, ss, b, clipped, B, contraction))
@@ -286,6 +302,8 @@ struct Search {
             if (!(owner[j].l >= 0 && owner[j].h <= 1. && owner[j].width() > 0))
                 throw Abort{Unresolved};
         }
+        if (!disjoint(owner))
+            throw Abort{Unresolved};
         p += 6;
         Net zc = c;
         Context zs = ctx;
@@ -300,9 +318,13 @@ struct Search {
                     throw Abort{Arithmetic};
             }
         }
-        Search z{zs, zc, limit, cap, depthLimit, projected, output, stats, nullptr, nullptr, false};
+        const int offset = stats.roots;
+        Search z{zs, zc, limit, cap - offset, depthLimit, projected, output + 9 * offset,
+                 stats, nullptr, nullptr, false};
+        stats.roots = 0;
         z.visit(unit(), -1, 0);
-        for (int i = 0; i < stats.roots; i++) {
+        stats.roots += offset;
+        for (int i = offset; i < stats.roots; i++) {
             double *row = output + 9 * i;
             for (int j = 0; j < 3; j++) {
                 I q = world(owner[j], {row[3 + 2 * j], row[4 + 2 * j]});
@@ -369,8 +391,17 @@ struct Search {
             return;
         if (anchor)
             anchor_region();
-        if (zoom)
-            refine_region(zoom);
+        if (zoom) {
+            const auto stride = 6 + 4 * (c.p.size() + ctx.s.p.size());
+            for (int i = 0; i < zoom_count; i++) {
+                if (i) {
+                    spend(i);
+                    previous.push_back(owner);
+                    endpoint_active = false;
+                }
+                refine_region(zoom + i * stride);
+            }
+        }
         for (I seg : equations) {
             Box b = unit();
             b[0] = seg;
@@ -397,12 +428,13 @@ Context *prepare_target(const double *s, int m, int n, double tol, int d, const 
 
 void run_search(const Context &ctx, const double *c, int n, bool cad, bool projected, bool gate,
                 bool endpoints, int limit, int cap, int depth, double *output, Info &stats,
-                const double *anchor, const double *zoom) {
+                const double *anchor, const double *zoom, int zoom_count) {
     try {
         if (!valid_arithmetic() || n < 2 || n > Max || cap < 0 || depth < 0 || depth > 32)
             throw Abort{Arithmetic};
         Net curve = ctx.frame.encode(c, n, 1);
         Search s{ctx, curve, limit, cap, depth, projected, output, stats, anchor, zoom, endpoints};
+        s.zoom_count = zoom_count;
         s.run(cad, gate);
     } catch (const Abort &e) {
         stats.reason = e.reason;

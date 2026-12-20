@@ -23,3 +23,14 @@ def validate_bezier_surface(net, *, rational, context):
         raise ValueError(f'{context}: expected a (nu,nv,{dimensions}) control net')
     validate_control_data(net[...,:3],net[...,3] if rational else None,
                           context=context)
+
+
+def balance_weights(values, weights):
+    exponent = int(np.frexp(np.max(weights))[1]) - 1
+    if not exponent:
+        return values
+    with np.errstate(over='ignore', under='ignore'):
+        scaled = np.ldexp(values, -exponent)
+        if np.all(np.isfinite(scaled)) and np.array_equal(np.ldexp(scaled, exponent), values):
+            return scaled
+    return values

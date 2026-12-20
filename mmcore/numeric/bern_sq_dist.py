@@ -1,4 +1,5 @@
 from math import comb
+from functools import lru_cache
 
 import numpy as np
 from .bern import bernstein_product_conv
@@ -252,6 +253,9 @@ def curve_surface_distance_squared_net_homog(
 
 # ─── Surface–Surface ─────────────────────────────────────────────────
 
+_product_tensor = lru_cache(maxsize=32)(bernstein_product_conv)
+
+
 def surface_surface_distance_squared_net_homog(
     P: np.ndarray, Q: np.ndarray, rational: bool = True
 ) -> np.ndarray:
@@ -296,59 +300,14 @@ def surface_surface_distance_squared_net_homog(
     D = (Pxyz[:, :, None, None, :] * Qw[None, None, :, :, None]
          - Qxyz[None, None, :, :, :] * Pw[:, :, None, None, None])
 
-    ConvP1 = bernstein_product_conv(p1).reshape(2 * p1 + 1, (p1 + 1) ** 2)
-    ConvP2 = bernstein_product_conv(p2).reshape(2 * p2 + 1, (p2 + 1) ** 2)
-    ConvQ1 = bernstein_product_conv(q1).reshape(2 * q1 + 1, (q1 + 1) ** 2)
-    ConvQ2 = bernstein_product_conv(q2).reshape(2 * q2 + 1, (q2 + 1) ** 2)
+    shape = D.shape[:4]
+    flat = D.reshape(-1, D.shape[4])
+    values = (flat @ flat.T).reshape(shape + shape)
+    for axis, count in enumerate(shape):
+        values = np.tensordot(_product_tensor(count - 1), values,
+                              axes=((1, 2), (axis, 4)))
+    return np.ascontiguousarray(values.transpose(3, 2, 1, 0))
 
-    # --- Step 1: contract axis 0 (u1, degree p1) ---
-    # Flatten remaining axes into one compound index
-    N = (p2 + 1) * (q1 + 1) * (q2 + 1)
-    D_flat = D.reshape(p1 + 1, N, -1)           # (p1+1, N, dim)
-    # Gram: G[i,i'] is (N, N) — compute via batch outer product
-    # G[i, i', c, c'] = sum_d D_flat[i,c,d] * D_flat[i',c',d]
-    G = np.einsum('icd,jcd->ijc', D_flat, D_flat)  # WRONG shape
-    # Actually need full pairwise — use matmul
-    # G[i,i'] = D_flat[i] @ D_flat[i'].T   each (N, N)
-    # Flatten to ((p1+1)^2, N^2) and contract
-    G = np.zeros(((p1 + 1), (p1 + 1), N, N), dtype=float)
-    for i in range(p1 + 1):
-        for ip in range(p1 + 1):
-            G[i, ip] = D_flat[i] @ D_flat[ip].T
-    G_flat = G.reshape((p1 + 1) ** 2, N * N)
-    T1 = (ConvP1 @ G_flat).reshape(2 * p1 + 1, p2 + 1, q1 + 1, q2 + 1,
-                                    p2 + 1, q1 + 1, q2 + 1)
-
-    # --- Step 2: contract axis 1 (v1, degree p2) ---
-    T2 = np.zeros((2 * p1 + 1, 2 * p2 + 1,
-                    q1 + 1, q2 + 1, q1 + 1, q2 + 1), dtype=float)
-    for r in range(2 * p1 + 1):
-        for k in range(q1 + 1):
-            for kp in range(q1 + 1):
-                for l in range(q2 + 1):
-                    for lp in range(q2 + 1):
-                        T2[r, :, k, l, kp, lp] = ConvP2 @ (
-                            T1[r, :, k, l, :, kp, lp].ravel())
-
-    # --- Step 3: contract axis 2 (u2, degree q1) ---
-    T3 = np.zeros((2 * p1 + 1, 2 * p2 + 1,
-                    2 * q1 + 1, q2 + 1, q2 + 1), dtype=float)
-    for r in range(2 * p1 + 1):
-        for s in range(2 * p2 + 1):
-            for l in range(q2 + 1):
-                for lp in range(q2 + 1):
-                    T3[r, s, :, l, lp] = ConvQ1 @ (
-                        T2[r, s, :, l, :, lp].ravel())
-
-    # --- Step 4: contract axis 3 (v2, degree q2) ---
-    F = np.zeros((2 * p1 + 1, 2 * p2 + 1,
-                  2 * q1 + 1, 2 * q2 + 1), dtype=float)
-    for r in range(2 * p1 + 1):
-        for s in range(2 * p2 + 1):
-            for t in range(2 * q1 + 1):
-                F[r, s, t, :] = ConvQ2 @ T3[r, s, t, :, :].ravel()
-
-    return F
 
 # ─── Bounds ─────────────────────────────────────────────────
 def bounds_point_curve(F, Qw):

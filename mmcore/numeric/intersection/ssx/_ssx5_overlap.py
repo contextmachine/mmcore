@@ -14,15 +14,16 @@ at atol; they are not an exact-algebraic intersection contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import comb
 
 import numpy as np
 from numpy.typing import NDArray
 
 from mmcore.numeric._bezier_common import (
-    eval_curve, eval_surface, eval_surface_d1, restrict_net_axis_v,
+    eval_curve, eval_surface, eval_surface_d1,
 )
 from mmcore.numeric.intersection.ssx._ssx_substrate import SSXBranch
+from mmcore.numeric.intersection.ssx._ssx_kernels import chord_bounds, invert_point
+from mmcore.numeric.intersection.ssx._ssx5_singular import _product_weights
 
 __all__ = ["SSXOverlapRegion", "assemble_overlap_regions"]
 
@@ -67,38 +68,7 @@ def _invert_point(S_h, xyz, seed=None, max_iter=30):
     acceptance purely by the returned residual, so a failed inversion is
     always safe (it only loses a rim sample).
     """
-    xyz = np.asarray(xyz, dtype=np.float64)
-    if seed is None:
-        best = None
-        for u in np.linspace(0.0, 1.0, 5):
-            for v in np.linspace(0.0, 1.0, 5):
-                d = float(np.linalg.norm(
-                    eval_surface(S_h, u, v, rational=True) - xyz))
-                if best is None or d < best[0]:
-                    best = (d, u, v)
-        u, v = best[1], best[2]
-    else:
-        u, v = float(seed[0]), float(seed[1])
-
-    for _ in range(max_iter):
-        p, du, dv = eval_surface_d1(S_h, u, v, rational=True)
-        r = p - xyz
-        J = np.stack([du, dv], axis=1)          # (3, 2)
-        JtJ = J.T @ J
-        rhs = J.T @ r
-        try:
-            step = np.linalg.solve(JtJ + 1e-14 * np.eye(2), rhs)
-        except np.linalg.LinAlgError:
-            break
-        u_new = min(1.0, max(0.0, u - float(step[0])))
-        v_new = min(1.0, max(0.0, v - float(step[1])))
-        if abs(u_new - u) < 1e-15 and abs(v_new - v) < 1e-15:
-            u, v = u_new, v_new
-            break
-        u, v = u_new, v_new
-    resid = float(np.linalg.norm(
-        eval_surface(S_h, u, v, rational=True) - xyz))
-    return u, v, resid
+    return invert_point(S_h, np.asarray(xyz, dtype=np.float64), seed, max_iter)
 
 
 # ---------------------------------------------------------------------------
@@ -157,42 +127,18 @@ def _surface_roundoff(surface, xyz=()):
         float(np.max(np.abs(xyz))) if np.size(xyz) else 0.)
 
 
-def _surface_chord_error(surface, start, end, xyz):
+def _surface_chord_error(surface, start, end, xyz, roundoff=-1.):
     """Bound an arbitrary-degree rational chart over one affine UV chord.
 
     Restriction to the UV rectangle followed by its diagonal gives a
     degree p+q homogeneous curve. Subtracting the reported XYZ chord times
     its weight gives a Bernstein numerator bound over the whole segment.
     """
-    net = np.asarray(surface, dtype=float).copy()
-    if not np.isfinite(net).all() or np.min(net[..., 3]) <= 0.:
-        return np.inf
-    net /= np.max(net[..., 3])
-    origin = np.asarray(xyz[0], dtype=float)
-    net[..., :3] -= origin * net[..., 3, None]
-    for axis in range(2):
-        a, b = float(start[axis]), float(end[axis])
-        if not (0. <= a <= 1. and 0. <= b <= 1.):
-            return np.inf
-        net = restrict_net_axis_v(net, axis, min(a, b), max(a, b), 0., 1.)
-        if b < a:
-            net = np.flip(net, axis=axis)
-    p, q = np.asarray(net.shape[:2])-1
-    degree = p+q
-    curve = np.zeros((degree+1, 4))
-    for i in range(p+1):
-        for j in range(q+1):
-            curve[i+j] += (comb(p, i)*comb(q, j)/comb(degree, i+j))*net[i, j]
-    if not np.isfinite(curve).all() or np.min(curve[:, 3]) <= 0.:
-        return np.inf
-    fraction = np.arange(degree+2)/(degree+1.)
-    elevated = np.zeros((degree+2, 3))
-    elevated[:-1] += (1.-fraction[:-1, None])*curve[:, :3]
-    elevated[1:] += fraction[1:, None]*curve[:, :3]
-    chord = np.zeros_like(elevated)
-    chord[1:] = (fraction[1:]*curve[:, 3])[:, None]*(np.asarray(xyz[1])-origin)
-    bound = float(np.max(np.linalg.norm(elevated-chord, axis=1))/np.min(curve[:, 3]))
-    return bound+_surface_roundoff(surface, xyz)
+    net = np.asarray(surface, dtype=float)
+    q = np.asarray([start, end], dtype=float)
+    bounds = chord_bounds(net, _product_weights(*net.shape[:2]), q,
+                          np.ascontiguousarray(xyz, dtype=float), roundoff)
+    return float(bounds[0])
 
 
 def _planar_convex_rims(S1_h, S2_h, atol, charge, context, *, include_boundary_contacts=False):
@@ -685,7 +631,8 @@ def _adaptive_curved_rim(rim, first, second, atol, charge):
     """Refine a paired rim until both lifted parameter chords meet atol."""
     owner = rim['owner']-1
     own, other = (first, second) if owner == 0 else (second, first)
-    roundoff = _surface_roundoff(first, rim['xyz'])+_surface_roundoff(second, rim['xyz'])
+    pads = [_surface_roundoff(net, rim['xyz']) for net in (first, second)]
+    roundoff = sum(pads)
     if not np.isfinite(roundoff) or roundoff >= atol:
         return None  # this arithmetic cannot resolve the requested accuracy
     free = 2*owner+1-rim['axis']
@@ -705,7 +652,7 @@ def _adaptive_curved_rim(rim, first, second, atol, charge):
         if not charge(1):
             raise _OverlapWorkStopped
         errors = [_surface_chord_error(surface, a[0][2*i:2*i+2], b[0][2*i:2*i+2],
-                                         np.array([a[1], b[1]]))
+                                         np.array([a[1], b[1]]), pads[i])
                   for i, surface in enumerate((first, second))]
         # The sum also bounds the distance between the two lifted source
         # chords. Individual source errors alone could add up to 2*atol.

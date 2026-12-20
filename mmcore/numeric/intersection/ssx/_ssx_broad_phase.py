@@ -137,6 +137,7 @@ def _filter_hull_pairs(patches1, patches2, pairs, atol, *, stats=None,
 
         product = first.offsets.shape[1]*second.offsets.shape[1]
         if use_gjk and _gjk_axis is not None and product <= _GJK_MAX_CONTROL_PRODUCT:
+            proposed = []
             for index in np.flatnonzero(keep):
                 a, b = ai[index], bi[index]
                 delta = second.origins[b]-first.origins[a]
@@ -151,14 +152,19 @@ def _filter_hull_pairs(patches1, patches2, pairs, atol, *, stats=None,
                 axis = np.asarray(axis, dtype=float)
                 if axis.shape != (3,) or not np.isfinite(axis).all():
                     continue
+                proposed.append((index, axis))
+            for start in range(0, len(proposed), batch_size):
+                ids, directions = zip(*proposed[start:start+batch_size])
+                indices = np.asarray(ids)
+                a, b = ai[indices], bi[indices]
+                delta = second.origins[b]-first.origins[a]
                 scale = np.maximum(first.coordinate_scale[a], second.coordinate_scale[b])
                 separated = _separated_on_axes(
-                    first.offsets[a:a+1], second.offsets[b:b+1], delta[None, :],
-                    axis[None, None, :], scale[None, :], atol)[0]
-                if separated:
-                    keep[index] = False
-                    if stats is not None:
-                        stats['gjk_rejected'] += 1
+                    first.offsets[a], second.offsets[b], delta,
+                    np.asarray(directions)[:, None, :], scale, atol)
+                keep[indices[separated]] = False
+                if stats is not None:
+                    stats['gjk_rejected'] += int(np.count_nonzero(separated))
     if stats is not None:
         stats['candidate_pairs'] = int(np.count_nonzero(keep))
     return [pair for pair, retained in zip(pairs, keep) if retained]

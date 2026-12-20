@@ -25,7 +25,7 @@ cdef extern from "search.hpp" namespace "mmcore::csx" nogil:
                             const double *coeff, const double *origin, double scale) except +
     void run_search(const Context &ctx, const double *c, int n, cppbool cad, cppbool projected,
                     cppbool gate, cppbool endpoints, int limit, int cap, int depth, double *output,
-                    Info &stats, const double *anchor, const double *zoom) except +
+                    Info &stats, const double *anchor, const double *zoom, int zoom_count) except +
 
 
 REASONS = {
@@ -134,6 +134,7 @@ cdef class Target:
         cdef const double *p = <const double *>cnp.PyArray_DATA(c)
         cdef const double *anchor_data = NULL
         cdef const double *zoom_data = NULL
+        cdef int zoom_count = 0, stride
         cdef double *out
         if not 2 <= c.shape[0] <= 9:
             raise ValueError("Expected curve degree from 1 to 8")
@@ -150,12 +151,17 @@ cdef class Target:
             anchor_data = <const double *>cnp.PyArray_DATA(anchor)
         if _zoom is not None:
             zoom = aligned(_zoom)
-            if cnp.PyArray_SIZE(zoom) != 6 + 4 * n + self._surface_size or not np.isfinite(zoom).all():
+            stride = 6 + 4 * n + self._surface_size
+            if (zoom.ndim not in (1, 2) or (zoom.ndim == 2 and zoom.shape[1] != stride)
+                    or (zoom.ndim == 1 and zoom.shape[0] != stride)
+                    or not stride <= cnp.PyArray_SIZE(zoom) <= 256 * stride
+                    or not np.isfinite(zoom).all()):
                 raise ValueError("Invalid restricted control nets")
+            zoom_count = cnp.PyArray_SIZE(zoom) // stride
             zoom_data = <const double *>cnp.PyArray_DATA(zoom)
         with nogil:
             run_search(dereference(self._target), p, n, cad, projected, gate, endpoints, allowance,
-                       capacity, max_depth, out, stats, anchor_data, zoom_data)
+                       capacity, max_depth, out, stats, anchor_data, zoom_data, zoom_count)
         info = dict(work=stats.work, visited=stats.visited, faces=stats.faces, segments=stats.segments,
                     steps=stats.steps, clips=stats.clips, splits=stats.splits, roots=stats.roots,
                     reason=stats.reason, degree=stats.field, empty=stats.all_empty, max_depth=stats.maxdepth,

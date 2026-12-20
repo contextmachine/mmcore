@@ -7,7 +7,8 @@
 
 import numpy as np
 cimport numpy as cnp
-from libc.math cimport sqrt
+from libc.math cimport sqrt, INFINITY, fmin, fmax
+from libc.float cimport DBL_EPSILON
 
 cnp.import_array()
 
@@ -176,6 +177,54 @@ cdef inline void cap_from_3(double ax, double ay, double az,
     mout[0] = m0
 
 
+cdef inline double _volume(const double *a, const double *b, const double *c) noexcept nogil:
+    return (a[0]*(b[1]*c[2] - b[2]*c[1]) + a[1]*(b[2]*c[0] - b[0]*c[2])
+            + a[2]*(b[0]*c[1] - b[1]*c[0]))
+
+
+cdef bint _surround_origin(const double *a, const double *b, const double *c,
+                           const double *d) noexcept nogil:
+    cdef double x = _volume(b,c,d)
+    cdef double y = -_volume(a,c,d)
+    cdef double z = _volume(a,b,d)
+    cdef double w = -_volume(a,b,c)
+    cdef double margin = 64. * DBL_EPSILON
+    return ((x > margin and y > margin and z > margin and w > margin)
+            or (x < -margin and y < -margin and z < -margin and w < -margin))
+
+
+cdef bint _infeasible(const double[:, ::1] rays, const int[:] order) noexcept nogil:
+    cdef Py_ssize_t i, j, lo, hi
+    cdef const double *a = &rays[order[0],0]
+    cdef const double *b
+    cdef const double *c
+    cdef double x = a[0], y = a[1], z = a[2]
+    cdef double u, v, w, p, q, r, rate, limit, low, high, t
+    for i in range(1, order.shape[0]):
+        b = &rays[order[i],0]
+        if dot3(x,y,z,b[0],b[1],b[2]) >= 0.:
+            continue
+        cross3(a[0],a[1],a[2],b[0],b[1],b[2], &u,&v,&w)
+        cross3(b[0],b[1],b[2],u,v,w, &p,&q,&r)
+        low, high = -INFINITY, INFINITY
+        lo, hi = -1, -1
+        for j in range(1, i):
+            c = &rays[order[j],0]
+            rate = dot3(u,v,w,c[0],c[1],c[2])
+            if rate == 0.:
+                continue
+            limit = -dot3(p,q,r,c[0],c[1],c[2]) / rate
+            if rate > 0. and limit > low:
+                low, lo = limit, j
+            elif rate < 0. and limit < high:
+                high, hi = limit, j
+            if low > high and lo > 0 and hi > 0:
+                return _surround_origin(a, b, &rays[order[lo],0], &rays[order[hi],0])
+        t = fmax(low, fmin(0., high))
+        x, y, z = p + t*u, q + t*v, r + t*w
+    return False
+
+
 def hemisphere_witness_incremental(normals,
                                    double eps=1e-8,
                                    double tol=1e-12,
@@ -254,6 +303,9 @@ def hemisphere_witness_incremental(normals,
             tmpi = iv[k]
             iv[k] = iv[r]
             iv[r] = tmpi
+
+    if m >= 4 and _infeasible(Pv, iv):
+        return None
 
     # incremental cap
     cdef double cx, cy, cz, mcur

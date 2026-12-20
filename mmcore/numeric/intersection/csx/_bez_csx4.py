@@ -1765,6 +1765,7 @@ def _phase2_isolated_search(
         # never certify positivity and grind down to ptol one level at a
         # time.
         _near_known = False
+        free_hint = ()
         for _e in isolated:
             if exact_topology:
                 box = _e.get('_unique_box')
@@ -1785,13 +1786,18 @@ def _phase2_isolated_search(
                 _near_known = True
                 break
             for free_axes in _e.get('_surface_fibers', ()):
-                if all(axis in free_axes or (lo >= p-2.*tol and hi <= p+2.*tol)
-                       for axis, (lo, hi, p, tol) in enumerate(zip(
-                           (t0, u0, v0), (t1, u1, v1),
-                           (_e['t'], _e['u'], _e['v']),
-                           (ptol_t, ptol_u, ptol_v)))):
+                constrained = [(lo, hi, p, tol)
+                               for axis, (lo, hi, p, tol) in enumerate(zip(
+                                   (t0, u0, v0), (t1, u1, v1),
+                                   (_e['t'], _e['u'], _e['v']),
+                                   (ptol_t, ptol_u, ptol_v)))
+                               if axis not in free_axes]
+                if all(lo >= p - 2.*tol and hi <= p + 2.*tol
+                       for lo, hi, p, tol in constrained):
                     _near_known = True
                     break
+                if all(lo - tol <= p <= hi + tol for lo, hi, p, tol in constrained):
+                    free_hint = free_axes
             if _near_known:
                 break
         if exact_topology and not _near_known and depth >= max_depth:
@@ -2083,8 +2089,11 @@ def _phase2_isolated_search(
             continue
 
         spans = t_span, u_span, v_span
-        if relative_split and not exact_topology and all(0. < p < math.inf for p in (ptol_t, ptol_u, ptol_v)):
+        if (relative_split or free_hint) and not exact_topology and all(
+                0. < p < math.inf for p in (ptol_t, ptol_u, ptol_v)):
             spans = t_span / ptol_t, u_span / ptol_u, v_span / ptol_v
+            if free_hint:
+                spans = tuple(0. if axis in free_hint else span for axis, span in enumerate(spans))
         axis = int(np.argmax(spans))
         if exact_topology:
             lo, hi = ((t0, t1), (u0, u1), (v0, v1))[axis]

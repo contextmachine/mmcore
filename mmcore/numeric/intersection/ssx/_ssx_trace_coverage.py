@@ -65,15 +65,21 @@ def _segment_graph_bounds(parameters, xyz, q0, q1, x0, x1,
             + excess * abs(displacement))
 
 
-def _polynomial_surface(surface):
+def _positive_surface(surface):
     net = np.asarray(surface)
     return bool(net.ndim == 3 and net.shape[-1] == 4
                 and min(net.shape[:2]) >= 2 and np.isfinite(net).all()
-                and net[0, 0, 3] != 0.
-                and np.all(net[..., 3] == net[0, 0, 3]))
+                and np.min(net[..., 3]) > 0.)
 
 
 def _control_graph(surface, box):
+    if not np.all(surface[..., 3] == surface[0, 0, 3]):
+        from mmcore.numeric.intersection.ssx._ssx_support import parameter_graph
+        graph = parameter_graph(surface / np.max(surface[..., 3]), box).reshape(-1, 6)
+        params = graph[:, 4:] / graph[:, 3:4]
+        xyz = graph[:, :3] / graph[:, 3:4]
+        error = 64 * _EPS * np.array([abs(a) + abs(b) for a, b in box])
+        return params, xyz, error
     xyz = (surface[..., :3] / surface[..., 3:]).reshape(-1, 3)
     u = np.linspace(*box[0], surface.shape[0])
     v = np.linspace(*box[1], surface.shape[1])
@@ -162,7 +168,7 @@ class TangentialTraceCoverage:
         equation branch; it never changes public CAD contact membership or
         contradicts a registration the caller already validated.
         """
-        if not self.traces or not (_polynomial_surface(first) and _polynomial_surface(second)):
+        if not self.traces or not (_positive_surface(first) and _positive_surface(second)):
             return False
         bounds = np.asarray(box)
         possible = [trace for trace in self.traces

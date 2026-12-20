@@ -10,7 +10,6 @@ from mmcore.nurbs._nurbs_eval import (
     nurbs_interval,
     _find_span_linear,
     _copy_curve,
-    _copy_surface,
     to_homogeneous_1d,
     from_homogeneous_1d,
     NURBSCurveTuple,
@@ -1038,54 +1037,72 @@ def subdivide_surface(surface:BSplineSurfaceTuple|NURBSSurfaceTuple, u:float, v:
     
     return bottom_left, bottom_right, top_left, top_right
 
-def decompose_surface(surface:NURBSSurfaceTuple, decompose_dir="uv"):
-    degrees=surface.order_u-1,surface.order_v-1
-    def decompose_direction(srf:NURBSSurfaceTuple, idx):
-        nonlocal degrees
-        srf_list = []
-        knots = srf.knot_u if idx == 0 else srf.knot_v
-        degree = degrees[idx]
-        unique_knots = sorted(set(knots[degree + 1 : -(degree + 1)]))
-
-        while unique_knots:
-            knot = unique_knots[0]
-            if idx == 0:
-                srfs = split_surface_u(srf, knot)
-            else:
-                srfs = split_surface_v(srf, knot)
-            srf_list.append(srfs[0])
-            srf = srfs[1]
-            unique_knots = unique_knots[1:]
-
-        srf_list.append(srf)
-        return srf_list
-
-    surf = _copy_surface(surface)
-
-    if decompose_dir == "u":
-        surfs_u=decompose_direction(surf, 0)
-
-        return surfs_u
-    elif decompose_dir == "v":
-        surfs_v=decompose_direction(surf, 1)
-
-        return surfs_v
+def _bezier_extraction(knots, order, count):
+    knots = np.asarray(knots, dtype=float)
+    degree = order - 1
+    spans = np.flatnonzero(np.diff(knots)[degree:count] > 0.) + degree
+    left, right = knots[spans], knots[spans + 1]
+    pieces = np.repeat(np.column_stack((left, right)), order, axis=1)
+    indices = spans[:, None] - degree + np.arange(order)
+    identity = np.eye(order)
+    if np.all(knots[indices[:, 1:]] == left[:, None]) and np.all(
+            knots[indices[:, :-1] + order] == right[:, None]):
+        return pieces, indices, None
+    basis = identity[None, None, :, :]
+    for level in range(1, order):
+        active = order - level
+        lo = knots[indices[:, level:]]
+        hi = knots[indices[:, :active] + order]
+        site = np.where(np.arange(order) < active, left[:, None], right[:, None])
+        alpha = (site[:, :, None] - lo[:, None, :]) / (hi - lo)[:, None, :]
+        basis = ((1. - alpha[..., None]) * basis[:, :, :-1]
+                 + alpha[..., None] * basis[:, :, 1:])
+    return pieces, indices, basis[:, :, 0]
 
 
-    elif decompose_dir == "uv":
-        multi_surf = []
-        surfs_u = decompose_direction(surf, 0)
+def _apply_extraction(values, indices, basis):
+    blocks = values[indices]
+    if basis is None:
+        return blocks
+    return np.einsum("sij,sj...->si...", basis, blocks)
 
 
-        for sfu in surfs_u:
-            dsf=decompose_direction(sfu, 1)
+def decompose_surface(surface: NURBSSurfaceTuple, decompose_dir="uv"):
+    if decompose_dir not in ("u", "v", "uv"):
+        raise ValueError(f"Cannot decompose in {decompose_dir} direction. Acceptable values: u, v, uv")
+    cp = np.asarray(surface.control_points)
+    weights = np.asarray(surface.weights) if isinstance(surface, NURBSSurfaceTuple) else None
 
-            multi_surf+=dsf
-        return multi_surf
+    def axis_pieces(axis, knots, order):
+        if "uv"[axis] in decompose_dir:
+            return _bezier_extraction(knots, order, cp.shape[axis])
+        return np.asarray(knots)[None, :], np.arange(cp.shape[axis])[None, :], None
+
+    ku, iu, bu = axis_pieces(0, surface.knot_u, surface.order_u)
+    kv, iv, bv = axis_pieces(1, surface.knot_v, surface.order_v)
+
+    def partition(values):
+        rows = _apply_extraction(values, iu, bu)
+        cols = _apply_extraction(np.moveaxis(rows, 2, 0), iv, bv)
+        return cols.transpose(2, 0, 3, 1, 4)
+
+    if weights is not None and (bu is not None or bv is not None) and not np.all(weights == weights.flat[0]):
+        homogeneous = partition(to_homogeneous_2d(cp, weights))
+        weight_grid = homogeneous[..., -1]
+        grid = homogeneous[..., :-1] / weight_grid[..., None]
     else:
-        raise ValueError(
-            f"Cannot decompose in {decompose_dir} direction. Acceptable values: u, v, uv"
-        )
+        grid = partition(cp)
+        if weights is not None:
+            weight_grid = weights[iu[:, None, :, None], iv[None, :, None, :]]
+    result = []
+    for i, u in enumerate(ku):
+        for j, v in enumerate(kv):
+            data = dict(knot_u=u.copy(), knot_v=v.copy(),
+                        control_points=np.ascontiguousarray(grid[i, j]))
+            if weights is not None:
+                data["weights"] = np.ascontiguousarray(weight_grid[i, j])
+            result.append(surface._replace(**data))
+    return result
 
 
 def trim_surface(surface:BSplineSurfaceTuple|NURBSSurfaceTuple, u0:float, u1:float, v0:float, v1:float)->BSplineSurfaceTuple|NURBSSurfaceTuple:

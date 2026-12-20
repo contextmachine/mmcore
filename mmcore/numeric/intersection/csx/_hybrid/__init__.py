@@ -125,17 +125,14 @@ class CSXContext:
             anchor = stationary.candidate(c, s, proposal, proof)
         except exact.Unknown:
             anchor = None
-        zoom = None if anchor is not None else refine.region(c, s, stats["stop"], proof)
-        items, trial = target.test(
-            c,
-            projected=self.projected,
-            endpoints=self.endpoints,
-            limit=min(proof.remaining, 2 * self.probe_limit),
-            cap=cap,
-            _anchor=anchor,
-            _zoom=zoom,
-        )
-        proof.take(trial["work"])
+        if anchor is None:
+            items, trial = refine.isolate(c, s, target, stats, proof, cap, 2 * self.probe_limit,
+                                          projected=self.projected, endpoints=self.endpoints)
+        else:
+            items, trial = target.test(
+                c, projected=self.projected, endpoints=self.endpoints,
+                limit=min(proof.remaining, 2 * self.probe_limit), cap=cap, _anchor=anchor)
+            proof.take(trial["work"])
         route = "stationary" if anchor is not None else "recenter"
         self.last[route] = trial
         if items is None or (anchor is not None and not len(items)):

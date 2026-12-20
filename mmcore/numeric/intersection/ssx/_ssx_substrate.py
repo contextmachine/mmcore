@@ -360,7 +360,7 @@ def separate_gauss_maps(N1, N2, *, eps=1e-8, tol=1e-12):
 
 class GaussMapBern:
     __slots__ = (
-        "surface", "_map",
+        "surface", "_gauss",
         "children",
         "_surf_pts", "_bbox", "_diag2", "_center",
         "_map_dirs_net", "_map_dirs_flat",
@@ -371,7 +371,7 @@ class GaussMapBern:
 
     def __init__(self, mp: NDArray[np.float64], surf: NDArray[np.float64]):
         self.surface = np.asarray(surf, dtype=np.float64)  # (p+1,q+1,4)
-        self._map = np.asarray(mp, dtype=np.float64)       # (r+1,s+1,4) (Gauss map in homogeneous form)
+        self._gauss = None if mp is None else np.asarray(mp, dtype=np.float64)
         self.children: list[GaussMapBern] = []
 
         # caches
@@ -400,17 +400,13 @@ class GaussMapBern:
         if not rational:
             surf = _to_homogeneous(surf, np.ones(surf.shape[:-1], dtype=np.float64))
 
-        # build gauss map control net once
-        maph = compute_gauss_map_rational(surf)
+        return cls(None, surf)
 
-        # Keep the exact homogeneous normal-numerator net.  Normalizing
-        # each control ray is a harmless positive rescaling for the TOP
-        # cone, but de Casteljau subdivision does not commute with those
-        # independent rescalings: child cones can then exclude a true
-        # normal of the restricted surface.  Split the exact net and only
-        # normalize rays on read in ``map_dirs_net``.
-
-        return cls(maph, surf)
+    @property
+    def _map(self):
+        if self._gauss is None:
+            self._gauss = compute_gauss_map_rational(self.surface)
+        return self._gauss
 
     # ---- surface geometry caches ----
 

@@ -2,7 +2,7 @@
 
 Adapter in the `_nccx4.py` / `_ncsx4.py` style (spec:
 docs/superpowers/specs/2026-07-19-nurbs-ssx5-design.md): decompose both
-NURBS surfaces into Bezier patches, run ``bez_ssx`` per BVH-candidate
+NURBS surfaces into Bezier patches, run ``bez_ssx`` per candidate
 patch pair under shared aggregate work ledgers, remap every output into
 the surfaces' global knot domains, then assemble one NURBS-level result:
 stitched branches (wrap-aware across C0-periodic seams), deduplicated
@@ -56,9 +56,10 @@ from mmcore.numeric._work_budget import (
     REASON_WORK_BUDGET,
     REASON_POSTPROCESS_CAP,
     REASON_MULTIPLICITY,
+    REASON_PARAMETER_FIBER,
 )
 from mmcore.numeric.intersection.ssx._bez_ssx5 import (
-    bez_ssx, SSXSingularity, _dist_point_polyline,
+    bez_ssx, SSXSingularity, _dist_point_polyline, _CoveredFiberPoint,
 )
 from mmcore.numeric.intersection.ssx._ssx_substrate import SSXBranch, SSXPoint
 from mmcore.numeric.intersection.ssx._ssx_broad_phase import _filter_patch_pairs
@@ -113,7 +114,7 @@ def _is_rational(surf: NURBSSurfaceTuple) -> bool:
     return not bool(np.all(np.asarray(surf.weights) == 1.0))
 
 
-def _axis_closed(surf: NURBSSurfaceTuple, axis: int) -> bool:
+def _axis_closed(surf: NURBSSurfaceTuple, axis: int, atol=np.inf) -> bool:
     """Recognize a structural C0 seam from clamped boundary controls.
 
     Equal end control rows are actual boundary curves only for a clamped
@@ -125,10 +126,16 @@ def _axis_closed(surf: NURBSSurfaceTuple, axis: int) -> bool:
     low, high = surf.interval()[axis]
     if not (np.all(knots[:order] == low) and np.all(knots[-order:] == high)):
         return False
-    cp, w = surf.control_points, surf.weights
-    if axis == 0:
-        return bool(np.array_equal(cp[0], cp[-1]) and np.array_equal(w[0], w[-1]))
-    return bool(np.array_equal(cp[:, 0], cp[:, -1]) and np.array_equal(w[:, 0], w[:, -1]))
+    cp = np.moveaxis(np.asarray(surf.control_points), axis, 0)
+    weights = np.moveaxis(np.asarray(surf.weights), axis, 0)
+    if not np.array_equal(weights[0], weights[-1]):
+        return False
+    difference = np.abs(cp[0] - cp[-1])
+    if not difference.any():
+        return True
+    motion = np.ptp(cp, axis=0)
+    return bool(np.all(difference <= 8. * np.finfo(float).eps * motion)
+                and np.max(np.linalg.norm(difference, axis=1)) <= atol)
 
 
 @dataclass
@@ -153,8 +160,8 @@ def _domain_ctx(s1: NURBSSurfaceTuple, s2: NURBSSurfaceTuple,
     highs = np.array([a1, b1, c1, d1], dtype=np.float64)
     ptol = np.maximum(
         np.array([p_s, p_t, p_u, p_v], dtype=np.float64), 1e-12)
-    closed = (_axis_closed(s1, 0), _axis_closed(s1, 1),
-              _axis_closed(s2, 0), _axis_closed(s2, 1))
+    closed = (_axis_closed(s1, 0, atol), _axis_closed(s1, 1, atol),
+              _axis_closed(s2, 0, atol), _axis_closed(s2, 1, atol))
     return _DomainCtx(lows=lows, highs=highs, spans=highs - lows,
                       ptol=ptol, closed=closed)
 
@@ -409,6 +416,7 @@ class _Frag:
     xyz: NDArray[np.float64]      # (N,3)
     kind: str
     overlap: bool
+    owner: tuple = None
 
 
 @dataclass
@@ -437,6 +445,9 @@ class _RawResults:
     # (sound SUPERSET of the pair's unexposed ambiguity sites) — input to
     # the wrapper-level L28 retirement in _assemble_regions.
     mult_rects: list = field(default_factory=list)
+    fiber_points: list = field(default_factory=list)
+    unresolved_fiber: bool = False
+    junctions: list = field(default_factory=list)
 
 
 def _collect_pair(raw: _RawResults, result: dict, rect, pair) -> None:
@@ -463,7 +474,7 @@ def _collect_pair(raw: _RawResults, result: dict, rect, pair) -> None:
         stuv_g = _remap4(np.asarray(b.curve[0], dtype=np.float64), rect)
         xyz = np.array(b.curve[1], dtype=np.float64, copy=True)
         raw.frags.append(_Frag(stuv=stuv_g, xyz=xyz,
-                               kind=str(b.kind), overlap=bool(b.overlap)))
+                               kind=str(b.kind), overlap=bool(b.overlap), owner=pair))
 
     for region in result.get('overlap_regions', []) or []:
         loops = [[(rim_map[int(idx)], bool(rev)) for idx, rev in loop]
@@ -477,10 +488,17 @@ def _collect_pair(raw: _RawResults, result: dict, rect, pair) -> None:
             interior_stuv=interior,
             certification=dict(region.certification)))
 
-    for p in result.get('points', []) or []:
-        raw.points.append(SSXPoint(
-            stuv=_remap4(np.asarray(p.stuv, dtype=np.float64), rect),
-            xyz=np.array(p.xyz, dtype=np.float64, copy=True)))
+    points = result.get('points', []) or []
+    if REASON_PARAMETER_FIBER in result.get('status', {}).get('reasons', []):
+        if not points or not all(isinstance(p, _CoveredFiberPoint) for p in points):
+            raw.unresolved_fiber = True
+    for p in points:
+        mapped = SSXPoint(stuv=_remap4(np.asarray(p.stuv, dtype=np.float64), rect),
+                          xyz=np.array(p.xyz, dtype=np.float64, copy=True))
+        if isinstance(p, _CoveredFiberPoint):
+            raw.fiber_points.append((mapped, p.free_axes))
+        else:
+            raw.points.append(mapped)
 
     for s in result.get('singularities', []) or []:
         raw.singularities.append(SSXSingularity(
@@ -493,6 +511,8 @@ def _collect_pair(raw: _RawResults, result: dict, rect, pair) -> None:
             samples=(None if s.samples is None else _remap4(
                 np.asarray(s.samples, dtype=np.float64), rect)),
             surface=s.surface))
+        if s.kind == "tangent_point" and len({k for k, _ in s.branch_links}) > 1:
+            raw.junctions.append(raw.singularities[-1])
 
 # ---------------------------------------------------------------------------
 # Assembly stage stubs (Tasks 3-5 replace these)
@@ -561,16 +581,25 @@ def _containment_dedup(frags, atol, agg, ctx=None):
         return kept
     order = sorted(range(len(frags)),
                    key=lambda k: (-_arc_len(frags[k].xyz), k))
+    lo = np.full((len(frags), 3), np.inf)
+    hi = np.full((len(frags), 3), -np.inf)
+    for i, index in enumerate(order):
+        if len(frags[index].xyz):
+            lo[i] = np.min(frags[index].xyz, axis=0)
+            hi[i] = np.max(frags[index].xyz, axis=0)
+    lower = np.nextafter(lo - 2.*atol, -np.inf)
+    upper = np.nextafter(hi + 2.*atol, np.inf)
+    active = np.zeros(len(frags), dtype=bool)
     kept_idx = []
-    for k in order:
+    for i, k in enumerate(order):
         f = frags[k]
         dup = False
         if len(f.xyz) >= 1 and not agg.postprocess_exhausted:
-            for m in kept_idx:
-                g = frags[m]
-                if len(g.xyz) < 2:
-                    continue
-                if not _bbox_overlap(f.xyz, g.xyz, 2.0 * atol):
+            possible = (active[:i] & (upper[:i] >= hi[i]).all(axis=1)
+                        & (lower[:i] <= lo[i]).all(axis=1))
+            for m in np.flatnonzero(possible):
+                g = frags[order[m]]
+                if f.owner is not None and f.owner == g.owner:
                     continue
                 if not agg.charge_postprocess(max(1, len(f.xyz) + len(g.xyz))):
                     break
@@ -585,18 +614,52 @@ def _containment_dedup(frags, atol, agg, ctx=None):
                     dup = True
                     break
         if not dup:
+            active[i] = len(f.xyz) >= 2
             kept_idx.append(k)
     kept_idx.sort()
     return [frags[k] for k in kept_idx]
 
 
-def _build_chains(frags, ctx, atol, agg, kind_barrier=True):
-    """Endpoint-graph chain assembly.
+def _separate_joints(members, ends, frags, ctx, atol, agg):
+    owners = {}
+    for i in members:
+        index = ends[i][0]
+        if frags[index].owner is None or frags[index].kind != 'transversal':
+            return None
+        owners.setdefault(frags[index].owner, []).append(i)
+    if len(owners) != 2:
+        return None
+    left, right = owners.values()
+    if len(left) != len(right) or not agg.charge_postprocess(len(members)**2):
+        return None
+    chosen = {}
+    for i in members:
+        _, _, q, x = ends[i]
+        distances = []
+        for j in members:
+            if i == j:
+                continue
+            _, _, u, y = ends[j]
+            parameter = max(_axis_diff(q[k], u[k], k, ctx) / ctx.spans[k] for k in range(4))
+            distances.append((float(np.linalg.norm(x-y)), parameter, j))
+        distances.sort()
+        gap, uv_gap, partner = distances[0]
+        _, _, u, y = ends[partner]
+        if (frags[ends[i][0]].owner == frags[ends[partner][0]].owner
+                or not _match_stuv(q, u, x, y, ctx, atol)):
+            return None
+        margin = 64. * np.finfo(float).eps
+        if (2. * gap + margin * max(abs(x).max(), abs(y).max()) >= distances[1][0]
+                or 2. * uv_gap + margin >= min(d[1] for d in distances[1:])):
+            return None
+        chosen[i] = partner
+    if not all(chosen[chosen[i]] == i for i in members):
+        return None
+    return [(i, chosen[i]) for i in left]
 
-    Endpoints of all fragments are clustered by the matching predicate
-    (wrap-aware). A cluster with EXACTLY two endpoint members becomes an
-    edge; >2 members is a junction (never chained through); a cluster
-    holding both ends of one fragment is a self-loop (closed).
+
+def _build_chains(frags, ctx, atol, agg, kind_barrier=True, junctions=()):
+    """Endpoint-graph chain assembly.
 
     Returns list of ``(chain, closed)`` where ``chain`` is an ordered
     list of ``(frag_index, flip)``.
@@ -628,13 +691,37 @@ def _build_chains(frags, ctx, atol, agg, kind_barrier=True):
         if ra != rb:
             parent[max(ra, rb)] = min(ra, rb)
 
+    count = len(ends)
+    index_cost = count * count.bit_length()
+    indexed = index_cost < count * (count - 1) // 2
     stop = False
-    for a in range(len(ends)):
+    if indexed:
+        if not agg.charge_postprocess(index_cost):
+            stop = True
+        else:
+            positions = np.asarray([end[3] for end in ends])
+            axis = int(np.argmax(np.ptp(positions, axis=0)))
+            coords = positions[:, axis]
+            sorted_indices = np.argsort(coords, kind='stable')
+            ordered = coords[sorted_indices]
+            pad = 2. * atol + 8. * np.finfo(float).eps * np.max(np.abs(coords))
+            low = np.searchsorted(ordered, np.nextafter(coords - pad, -np.inf))
+            high = np.searchsorted(ordered, np.nextafter(coords + pad, np.inf), side='right')
+    for a in range(count):
         if stop:
             break
-        for b in range(a + 1, len(ends)):
+        if indexed:
+            nearby = sorted_indices[low[a]:high[a]]
+            candidates = np.sort(nearby[nearby > a])
+        else:
+            candidates = range(a + 1, count)
+        for b in candidates:
             fa, fb = ends[a][0], ends[b][0]
             if kind_barrier and frags[fa].kind != frags[fb].kind:
+                continue
+            if (fa != fb and frags[fa].owner is not None and frags[fa].owner == frags[fb].owner
+                    and not any(ctx.closed[k] and abs(ends[a][2][k] - ends[b][2][k]) > .5*ctx.spans[k]
+                                for k in range(4))):
                 continue
             if not agg.charge_postprocess(1):
                 stop = True
@@ -650,14 +737,24 @@ def _build_chains(frags, ctx, atol, agg, kind_barrier=True):
     # edge per two-member cluster: (fi, end_i) <-> (fj, end_j)
     edge_of = {}       # (fi, end) -> (fj, end_j)
     self_loops = set()
+    pairs = []
     for members in clusters.values():
-        if len(members) != 2:
-            continue
+        if len(members) == 2:
+            pairs.append(members)
+        elif len(members) > 2 and kind_barrier:
+            pairs.extend(_separate_joints(members, ends, frags, ctx, atol, agg) or ())
+    for members in pairs:
         (fi, ei) = ends[members[0]][0], ends[members[0]][1]
         (fj, ej) = ends[members[1]][0], ends[members[1]][1]
         if fi == fj:
             self_loops.add(fi)
             continue
+        if junctions:
+            if not agg.charge_postprocess(len(junctions)):
+                continue
+            _, _, q, x = ends[members[0]]
+            if any(_match_stuv(q, j.stuv, x, j.xyz, ctx, atol) for j in junctions):
+                continue
         edge_of[(fi, ei)] = (fj, ej)
         edge_of[(fj, ej)] = (fi, ei)
 
@@ -743,10 +840,10 @@ def _concat_chain(frags, chain, closed, ctx, atol):
     return stuv, xyz
 
 
-def _assemble_branches(frags, ctx, atol, agg):
+def _assemble_branches(frags, ctx, atol, agg, junctions=()):
     """Containment dedup -> chain assembly -> SSXBranch list."""
     frags = _containment_dedup(frags, atol, agg, ctx=ctx)
-    chains = _build_chains(frags, ctx, atol, agg, kind_barrier=True)
+    chains = _build_chains(frags, ctx, atol, agg, kind_barrier=True, junctions=junctions)
     out = []
     for chain, closed in sorted(
             chains, key=lambda c: min(fi for fi, _ in c[0])):
@@ -763,6 +860,48 @@ def _assemble_branches(frags, ctx, atol, agg):
 # ---------------------------------------------------------------------------
 # Points: wrap-aware dedup + global on-branch filter
 # ---------------------------------------------------------------------------
+
+def _attach_fibers(raw, surfaces, branches, ctx, atol, agg):
+    from mmcore.numeric._bezier_common import geometry_collapsed
+
+    if not raw.fiber_points:
+        return
+    collapsed = {}
+    def _global_edge(point, free):
+        fixed = free ^ 1
+        side = 0 if point.stuv[fixed] == ctx.lows[fixed] else 1
+        coordinate = ctx.highs[fixed] if side else ctx.lows[fixed]
+        key = fixed, side
+        if key not in collapsed:
+            patch = surfaces[fixed // 2]
+            axis = fixed % 2
+            knots = patch.knot_v if axis else patch.knot_u
+            order = patch.order_v if axis else patch.order_u
+            clamped = np.all(np.asarray(knots[-order:] if side else knots[:order]) == coordinate)
+            points = np.take(patch.control_points, -side, axis=axis)
+            collapsed[key] = (clamped and agg.charge_postprocess(len(points))
+                              and geometry_collapsed(points))
+        return collapsed[key] and point.stuv[fixed] == coordinate
+
+    for point, free in raw.fiber_points:
+        matched = False
+        if all(_global_edge(point, a) for a in free):
+            for branch in branches:
+                if not agg.charge_postprocess(2):
+                    break
+                q, x = branch.curve
+                if any(all(q[k, a ^ 1] == point.stuv[a ^ 1] for a in free)
+                       and np.linalg.norm(point.xyz - x[k]) <= atol
+                       and all(_axis_diff(q[k, a], point.stuv[a], a, ctx) <= ctx.ptol[a]
+                               for a in range(4) if a not in free) for k in (0, -1)):
+                    matched = True
+                    break
+        if not matched:
+            raw.points.append(point)
+            raw.unresolved_fiber = True
+    if not raw.unresolved_fiber and not agg.postprocess_exhausted:
+        agg.retire(REASON_PARAMETER_FIBER)
+
 
 def _assemble_points(points, branches, ctx, atol, agg):
     """Wrap-aware destructive dedup, then the global on-branch filter
@@ -905,7 +1044,7 @@ def _mate_matches(a, b, ctx):
 
 
 def _assemble_singularities(sings, branches, ctx, atol, agg, s1=None):
-    """Cross-pair singularity dedup (per kind, keep-first) + L11
+    """Cross-pair singularity dedup (per kind) + L11
     branch_links recompute against the final branch list."""
     kept = []
     for s in sings:
@@ -918,6 +1057,8 @@ def _assemble_singularities(sings, branches, ctx, atol, agg, s1=None):
             if s.kind == 'cusp_curve':
                 if s1 is not None and _clouds_near_identical(
                         s.samples, q.samples, s1, atol, agg):
+                    if s.samples is not None:
+                        q.samples = np.unique(np.vstack((q.samples, s.samples)), axis=0)
                     dup = True
             else:
                 if not _match_stuv(s.stuv, q.stuv, s.xyz, q.xyz,
@@ -1288,8 +1429,8 @@ def _assemble_regions(raw, stitched, ctx, atol, agg,
                      for loop in tiles_loops[ti]
                      for rid, _rev in loop if rid not in dissolved]
         surv_frags = [rims[rid] for rid in surviving]
-        chains = _build_chains(surv_frags, ctx, atol, agg,
-                               kind_barrier=False)
+        rim_ctx = _DomainCtx(ctx.lows, ctx.highs, ctx.spans, ctx.ptol, (False,) * 4)
+        chains = _build_chains(surv_frags, rim_ctx, atol, agg, kind_barrier=False)
         if not chains or not all(closed for _chain, closed in chains):
             # Rim chaining failed to close every loop — inconsistent
             # dissolution evidence. Fall back to honest per-tile output.
@@ -1370,6 +1511,29 @@ def _assemble_regions(raw, stitched, ctx, atol, agg,
 # Public entry point
 # ---------------------------------------------------------------------------
 
+def _candidate_pairs(first, second, atol):
+    def boxes(patches):
+        controls = np.stack([p.control_points.reshape(-1, 3) for p in patches])
+        return controls.min(axis=1) - atol, controls.max(axis=1) + atol
+
+    def tree(patches):
+        return build_bvh([AABB(low, high) for low, high in zip(*boxes(patches))])
+
+    if not first or not second:
+        return []
+    if len(first)*len(second) > 2**20:
+        pairs = bvh_intersect(tree(first), tree(second), exact=False)
+        return sorted((int(a.object), int(b.object)) for a, b in pairs)
+    a, b = boxes(first)
+    c, d = boxes(second)
+    mask = np.ones((len(a), len(c)), dtype=bool)
+    for axis in range(3):
+        mask &= a[:, None, axis] <= d[:, axis]
+        mask &= b[:, None, axis] >= c[:, axis]
+    i, j = np.nonzero(mask)
+    return list(zip(i.tolist(), j.tolist()))
+
+
 def nurbs_ssx(surf1, surf2, atol=1e-3, **kwargs) -> dict:
     """NURBS x NURBS surface intersection over bez_ssx v5.
 
@@ -1379,29 +1543,20 @@ def nurbs_ssx(surf1, surf2, atol=1e-3, **kwargs) -> dict:
     _reject_unknown_kwargs("nurbs_ssx", kwargs, _ALLOWED_KWARGS)
     s1 = _as_surface_tuple(surf1)
     s2 = _as_surface_tuple(surf2)
-    from mmcore.numeric.intersection.ssx._ssx_input import validate_control_data
+    from mmcore.numeric.intersection.ssx._ssx_input import balance_weights, validate_control_data
     for index, surface in enumerate((s1, s2), 1):
         validate_control_data(surface.control_points, surface.weights,
                               context=f'nurbs_ssx surface {index}')
     atol = float(atol)
+    s1 = s1._replace(weights=balance_weights(s1.weights, s1.weights))
+    s2 = s2._replace(weights=balance_weights(s2.weights, s2.weights))
     rational = _is_rational(s1) or _is_rational(s2)
     ctx = _domain_ctx(s1, s2, atol)
 
     patches1 = decompose_surface(s1, "uv")
     patches2 = decompose_surface(s2, "uv")
 
-    def _patch_aabb(patch):
-        pts = patch.control_points.reshape(
-            -1, patch.control_points.shape[-1])
-        bb = AABB.from_points(np.asarray(pts, dtype=np.float64))
-        bb.offset_inplace(atol)
-        return bb
-
-    tree1 = build_bvh([_patch_aabb(p) for p in patches1])
-    tree2 = build_bvh([_patch_aabb(p) for p in patches2])
-    candidates = sorted(set(
-        (int(a.object), int(b.object))
-        for a, b in bvh_intersect(tree1, tree2, exact=False)))
+    candidates = _candidate_pairs(patches1, patches2, atol)
 
     agg = _make_aggregate(kwargs, len(candidates))
     # Keep the existing AABB selection and candidate-scaled allowances.
@@ -1455,9 +1610,10 @@ def nurbs_ssx(surf1, surf2, atol=1e-3, **kwargs) -> dict:
     s_cuts, t_cuts = _cuts(patches1, 0), _cuts(patches1, 1)
     u_cuts, v_cuts = _cuts(patches2, 0), _cuts(patches2, 1)
 
-    stitched = _assemble_branches(raw.frags, ctx, atol, agg)
+    stitched = _assemble_branches(raw.frags, ctx, atol, agg, raw.junctions)
     branches, regions = _assemble_regions(
         raw, stitched, ctx, atol, agg, s_cuts, t_cuts, u_cuts, v_cuts)
+    _attach_fibers(raw, (s1, s2), branches, ctx, atol, agg)
     points = _assemble_points(raw.points, branches, ctx, atol, agg)
     singularities = _assemble_singularities(
         raw.singularities, branches, ctx, atol, agg, s1=s1)

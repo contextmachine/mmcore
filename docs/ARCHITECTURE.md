@@ -28,7 +28,7 @@ mmcore/
 │   └── intersection/   L1 · the solver families
 │       ├── ccx/   __init__ → ccx.py → _nccx4.py → _bez_ccx4.py
 │       ├── csx/   __init__ → _ncsx4.py → _bez_csx4.py  (+ _hybrid/ native interval search, _cbez_csx.pyx)
-│       └── ssx/   __init__ → _nssx5.py → _bez_ssx5.py  (+ _ssx_substrate.py)
+│       └── ssx/   __init__ → _nssx5.py → _bez_ssx5.py  (+ _ssx_substrate.py, _ssx_kernels.pyx)
 ├── construction/   L2 · high-level builders (ruled, revolved, sweep, torus, …)
 ├── topo/           L2 · BRep topology (Euler operators), meshing
 ├── compat/step/    L2 · STEP I/O

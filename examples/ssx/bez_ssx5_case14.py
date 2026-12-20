@@ -1,16 +1,3 @@
-"""case 14 (USER 2026-07-10): two rational cone segments, single singular
-tangent branch at their intersection — HANG.
-
-Both surfaces are degree (2,1) rational cone patches (apex rows of repeated
-control points; 0.707 middle-row weights). The true SSI is one singular
-tangent branch (cone-cone tangency along a line). Observed: bez_ssx NEVER
-TERMINATES — no-hang invariant violated. Apex = a degenerate
-parameterization row (Sigma = 0 at the apex: C1-adjacent territory) AND
-rational weights: exercises L9/L26 rational paths + tangent-curve handling
-at once.
-
-Homogeneous nets provided (RATIONAL=True). Run under a watchdog only.
-"""
 import numpy as np
 
 RATIONAL = True
@@ -31,6 +18,16 @@ S2 = np.concatenate([_P2 * _W2[..., None], _W2[..., None]], axis=-1)
 
 if __name__ == "__main__":
     from mmcore.numeric.intersection.ssx._bez_ssx5 import bez_ssx
-    res = bez_ssx(S1, S2, 1e-3, rational=True)
-    print(f"branches={len(res['branches'])} points={len(res['points'])} "
-          f"singularities={[g.kind for g in res.get('singularities', [])]}")
+    from time import perf_counter
+
+    for tol in (1e-3, 1e-5):
+        start = perf_counter()
+        result = bez_ssx(S1, S2, tol, rational=True)
+        elapsed = perf_counter() - start
+        print(f"atol={tol} time={elapsed:.4f}s complete={result['complete']} "
+              f"reasons={result['status']['reasons']} points={len(result['points'])} "
+              f"csx={result['status']['work']['csx_calls']}")
+        for branch in result['branches']:
+            xyz = branch.curve[1]
+            length = np.linalg.norm(np.diff(xyz, axis=0), axis=1).sum()
+            print(f"{branch.kind} closed={branch.closed} length={length:.8f} vertices={len(xyz)}")
