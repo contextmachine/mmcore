@@ -291,4 +291,4 @@ def residual_hull_excludes_zero(net, error):
         _, directions = np.linalg.eigh(centered.T@centered)
     except np.linalg.LinAlgError:
         return False
-    return excludes(directions[:, 0])
+    return any(excludes(direction) for direction in directions.T)

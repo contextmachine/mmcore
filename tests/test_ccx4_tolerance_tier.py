@@ -441,3 +441,68 @@ def test_adapter_continues_past_typed_cannot_decide():
     assert payload and payload[0]["entries"], status
     entry = payload[0]["entries"][0]
     assert {entry["curve1_i"], entry["curve2_i"]} == {2, 3}
+
+
+def _reparameterize(points, factor):
+    weights = factor ** np.arange(len(points))
+    return np.column_stack((points * weights[:, None], weights))
+
+
+@pytest.mark.parametrize('dimension, ratio', [(2, .25), (3, 2.), (3, .04)])
+@pytest.mark.parametrize('gap, expected_x', [
+    (-1e-4, (.495, .505)),
+    (5e-4, (.5,)),
+    (1e-3, (.5,)),
+    (1.1e-3, ()),
+])
+def test_reparameterized_graze_minimum_and_crossings(dimension, ratio, gap, expected_x):
+    line = np.zeros((3, dimension))
+    line[:, 0] = (0., .5, 1.)
+    parabola = line.copy()
+    parabola[:, -1] = np.array([1., -1., 1.]) + gap
+    first = _reparameterize(line, 1. / ratio)
+    second = _reparameterize(parabola, ratio)
+    result = bez_ccx(first, second, atol=ATOL, rational=True, max_cells=1200)
+    assert result['boundary_topology_complete'] and not result['budget_exhausted'], result
+    assert not result['overlaps']
+    points = result['isolated']
+    assert sorted(p['point'][0] for p in points) == pytest.approx(expected_x, abs=1e-7)
+    for p in points:
+        assert p['certification'] == ('exact' if gap < 0. else 'tolerance')
+        assert p['d_min'] == pytest.approx(max(gap, 0.), abs=1e-11)
+        if gap > 0.:
+            assert p['u'] == pytest.approx(ratio / (1. + ratio), abs=1e-7)
+            assert p['v'] == pytest.approx(1. / (1. + ratio), abs=1e-7)
+
+
+@pytest.mark.parametrize('swap', [False, True])
+def test_spatial_minimum_at_tolerance_with_independent_weights(swap):
+    line = np.array([[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]])
+    arc = line.copy()
+    arc[:, 1] = (-.2, 0., .2)
+    arc[:, 2] = np.array([.5, -.5, .5]) + ATOL
+    first = _reparameterize(line, 1./3.) * 1e-4
+    second = _reparameterize(arc, 5.) * 1e3
+    expected = (.75, 1./6.)
+    if swap:
+        first, second = second, first
+        expected = expected[::-1]
+    result = bez_ccx(first, second, atol=ATOL, rational=True, max_cells=512)
+    assert result['boundary_topology_complete'] and not result['overlaps'], result
+    point, = result['isolated']
+    assert (point['u'], point['v']) == pytest.approx(expected, abs=1e-8)
+    assert point['d_min'] == pytest.approx(ATOL, abs=1e-11)
+
+
+@pytest.mark.parametrize('gap', [0., -3.125e-8])
+def test_oblique_coplanar_tangency_and_two_crossings_in_budget(gap):
+    tangent = np.array([1., 2., -1.])
+    normal = np.array([1., 0., 1.])
+    line = np.array([-tangent, tangent])
+    arc = np.outer([-1., 0., 1.], tangent) + np.outer(np.array([1., -1., 1.]) + gap, normal)
+    result = bez_ccx(line, arc, atol=1e-6, rational=False, max_cells=1500)
+    assert result['boundary_topology_complete'] and not result['overlaps'], result
+    expected = [.5] if gap == 0. else [.5 - np.sqrt(-gap)/2, .5 + np.sqrt(-gap)/2]
+    for axis in ('u', 'v'):
+        roots = sorted(p[axis] for p in result['isolated'])
+        assert roots == pytest.approx(expected, abs=1e-7)

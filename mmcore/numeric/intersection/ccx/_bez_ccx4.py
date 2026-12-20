@@ -23,10 +23,10 @@ from mmcore.numeric.intersection._root_box_certificate import (
     unique_root_box, root_existence_certificate, root_boxes_have_same_root,
     residual_roundoff_bound, residual_hull_excludes_zero,
 )
-from mmcore.numeric.bern import de_casteljau_split_nd
+from mmcore.numeric.bern import de_casteljau_split_nd, bernstein_partial_derivative_coeffs
 from mmcore.numeric.bern_sq_dist import curve_curve_squared_net_homog
 from mmcore.numeric._bezier_common import (
-    extract_weights, eval_curve, eval_curve_d1, newton_ccx,
+    extract_weights, eval_curve, eval_curve_d1, newton_ccx, _to_homog_curve,
     bernstein_product_1d, subdivide_curve, subdivide_sq_dist_net,
     restrict_net_axis, restrict_net_axis_v,
 )
@@ -347,10 +347,11 @@ def _strict_polish_ccx(C1, C2, u, v, rational, component_scale=None,
     """
     u = float(np.clip(u, 0.0, 1.0))
     v = float(np.clip(v, 0.0, 1.0))
-    ok, p1, p2 = _strict_residual_ok(
-        C1, C2, u, v, rational, component_scale)
-    if ok and not require_newton:
-        return u, v, p1
+    if not require_newton:
+        ok, p1, p2 = _strict_residual_ok(
+            C1, C2, u, v, rational, component_scale)
+        if ok:
+            return u, v, p1
 
     if component_scale is None:
         polish_C1, polish_C2, polish_rational = C1, C2, rational
@@ -1120,9 +1121,7 @@ def _tolerance_membership(d_hat, eps_d, atol):
 
 
 def _polish_min_ccx(C1, C2, u0, v0, rational, max_iter=48, bounds=None):
-    """Damped Gauss-Newton minimizer of ``||C1(u) - C2(v)||``.
-
-    The result is a SEARCH product only — membership is decided by the
+    """The result is a SEARCH product only — membership is decided by the
     certified measurement, never by this iteration's residual.  The
     iterate is clamped to ``bounds`` (the originating cell) when given,
     else to [0,1]²: unlike the EXACT tier's deliberately unbounded Newton,
@@ -1134,14 +1133,19 @@ def _polish_min_ccx(C1, C2, u0, v0, rational, max_iter=48, bounds=None):
     minimizer are the drain's job.  A minimizer clamped onto a domain
     edge is the endpoint-contact configuration.
     """
+    from mmcore.numeric._bez_closest_point import eval_curve_d2
+
+    C1 = _to_homog_curve(C1, rational)
+    C2 = _to_homog_curve(C2, rational)
+
     lo_u, hi_u, lo_v, hi_v = bounds if bounds is not None else (
         0.0, 1.0, 0.0, 1.0)
     lo_u = max(0.0, float(lo_u)); hi_u = min(1.0, float(hi_u))
     lo_v = max(0.0, float(lo_v)); hi_v = min(1.0, float(hi_v))
     u = float(min(hi_u, max(lo_u, float(u0))))
     v = float(min(hi_v, max(lo_v, float(v0))))
-    p1, d1 = eval_curve_d1(C1, u, rational=rational)
-    p2, d2 = eval_curve_d1(C2, v, rational=rational)
+    p1, d1, dd1 = eval_curve_d2(C1, u)
+    p2, d2, dd2 = eval_curve_d2(C2, v)
     r = p1 - p2
     f = float(np.dot(r, r))
     if not np.isfinite(f):
@@ -1152,6 +1156,11 @@ def _polish_min_ccx(C1, C2, u0, v0, rational, max_iter=48, bounds=None):
         a12 = -float(np.dot(d1, d2))
         g1 = float(np.dot(d1, r))
         g2 = -float(np.dot(d2, r))
+        if a11 > 0. and a22 > 0.:
+            h11 = a11 + float(r @ dd1) - g1 * float(d1 @ dd1) / a11
+            h22 = a22 - float(r @ dd2) - g2 * float(d2 @ dd2) / a22
+            if h11 > 0. and h11 * h22 > a12 * a12 and np.isfinite(h11 + h22):
+                a11, a22 = h11, h22
         damp = 1e-12 * max(a11, a22)
         det = (a11 + damp) * (a22 + damp) - a12 * a12
         if not np.isfinite(det) or det <= 0.0:
@@ -1165,12 +1174,15 @@ def _polish_min_ccx(C1, C2, u0, v0, rational, max_iter=48, bounds=None):
         for _ls in range(20):
             uc = float(min(hi_u, max(lo_u, u + scale * su)))
             vc = float(min(hi_v, max(lo_v, v + scale * sv)))
-            p1c, d1c = eval_curve_d1(C1, uc, rational=rational)
-            p2c, d2c = eval_curve_d1(C2, vc, rational=rational)
+            if uc == u and vc == v:
+                break
+            p1c, d1c, dd1c = eval_curve_d2(C1, uc)
+            p2c, d2c, dd2c = eval_curve_d2(C2, vc)
             rc = p1c - p2c
             fc = float(np.dot(rc, rc))
             if fc < f:
-                u, v, p1, d1, p2, d2, r, f = uc, vc, p1c, d1c, p2c, d2c, rc, fc
+                u, v, r, f = uc, vc, rc, fc
+                d1, d2, dd1, dd2 = d1c, d2c, dd1c, dd2c
                 improved = True
                 break
             scale *= 0.5
@@ -1189,18 +1201,10 @@ def _sublevel_connected(C1, C2, F, Pw, Qw, env_F, ua, va, ub, vb,
     tolerance candidates are ONE contact at the argmin (owner decision
     2026-08-18: a compact region of sub-``atol`` distance is a single
     isolated tangent intersection — there are no "band" outcomes).
-
-    The tested path follows the PAIRING, not the straight (u,v) chord: a
-    sub-``atol`` component is generically curved in parameter space, and
-    the chord between two of its points leaves the set (review
-    2026-08-19: one curved component shipped as several contacts).  The
-    walk samples the dominant parameter axis and inverts each sample onto
-    the partner curve — the L47 certificate's own pairing device — so the
-    path tracks the valley floor, and it must ARRIVE: an inversion path
-    that ends on a different branch is not a connection.  Aliasing thinner
-    than the ptol pitch remains, in the safe direction (not connected
-    keeps both candidates and never merges topology).
     """
+    bound = _cad_affine_overlap_bound(C1, C2, (ua, ub), (va, vb), rational)
+    if bound is not None and bound <= atol:
+        return True
     du, dv = ub - ua, vb - va
     walk_u = (abs(du) / max(ptol_u, 1e-12)
               >= abs(dv) / max(ptol_v, 1e-12))
@@ -1287,8 +1291,6 @@ def _endpoint_contact_candidates(C1, C2, F, Pw, Qw, env_F, atol, rational,
     return cands
 
 
-from mmcore.numeric.bern import bernstein_partial_derivative_coeffs
-
 # ---------------------------------------------------------------------------
 # Phase 2 helpers
 # ---------------------------------------------------------------------------
@@ -1360,6 +1362,102 @@ def _cutout_2d(F_cell, seg1, seg2, pw, qw, u0, u1, v0, v1, depth,
     return sub_cells
 
 
+def _value_and_scale(values):
+    return np.stack((values, np.abs(values)), axis=-1)
+
+
+def _scaled_tangent(curve, rational):
+    delta = bernstein_partial_derivative_coeffs(curve, axis=0)
+    scale = np.max(np.abs(delta))
+    if not 0. < scale < np.inf:
+        return None
+    d = _value_and_scale(delta / scale)
+    if not rational:
+        return d
+    p = _value_and_scale(curve / np.max(np.abs(curve)))
+    return (bernstein_product_1d(d[:, :-1], p[:, -1:])
+            + bernstein_product_1d(d[:, -1:], p[:, :-1]) * (-1., 1.))
+
+
+def _stationarity_nets(C1, C2, root_net, rational, operands):
+    if min(len(C1), len(C2)) < 2:
+        return (), ()
+    if rational and (np.any(C1[:, -1] <= 0.) or np.any(C2[:, -1] <= 0.)):
+        return (), ()
+    if operands is None:
+        operands = np.abs(root_net)
+    scale = np.max(operands)
+    if not np.finfo(float).tiny <= scale < np.inf:
+        return (), ()
+    first = _scaled_tangent(C1, rational)
+    second = _scaled_tangent(C2, rational)
+    if first is None or second is None:
+        return (), ()
+    residual = np.stack((root_net, operands), axis=-1) / scale
+    dim = root_net.shape[-1]
+    eps = np.finfo(float).eps
+    product_cost = 7 + max(len(first), len(second), len(C1), len(C2))
+    build_ops = 2 * (3 * product_cost + dim + 8)
+    quantum = np.nextafter(0., 1.) / min(scale, 1.)
+
+    def bounded(net):
+        net = np.ascontiguousarray(net, dtype=float)
+        restriction_ops = 6 * (4 + 1) * sum(net.shape[:2])
+        ops = build_ops + restriction_ops
+        net[..., 1] *= ops * eps / (1. - ops * eps)
+        net[..., 1] += ops * quantum * (2 * dim)**4
+        return net
+
+    ra = bernstein_product_1d(residual[:, :, :, None], first[:, None, None, :])
+    rb = bernstein_product_1d(residual.swapaxes(0, 1)[:, :, :, None],
+                              second[:, None, None, :]).swapaxes(0, 1)
+    gradients = (bounded(np.trace(ra, axis1=2, axis2=3)),
+                 bounded(np.trace(rb, axis1=2, axis2=3)))
+    if dim < 2:
+        return gradients, ()
+
+    i, j = np.triu_indices(dim, 1)
+
+    def wedge(matrix):
+        skew = matrix[:, :, i, j] + matrix[:, :, j, i] * (-1., 1.)
+        return bounded(skew).reshape(*skew.shape[:2], -1)
+
+    ab = first[:, None, :, None] * second[None, :, None, :]
+    return gradients, (wedge(ab), wedge(ra), wedge(rb))
+
+
+def _excludes_stationary_point(nets, u0, u1, v0, v1, *, project):
+    def restrict(net):
+        sub = restrict_net_axis_v(net, 0, u0, u1, 0., 1.)
+        return restrict_net_axis_v(sub, 1, v0, v1, 0., 1.)
+
+    gradients, wedges = nets
+    for net in gradients:
+        sub = restrict(net)
+        signed, error = sub[..., 0], sub[..., 1]
+        if (signed > error).all() or (signed < -error).all():
+            return True
+    if not project or not wedges:
+        return False
+
+    def bounds(net):
+        sub = restrict(net).reshape(-1, net.shape[-1])
+        values, error = sub[:, ::2], sub[:, 1::2]
+        lower = np.nextafter((values - error).min(axis=0), -np.inf)
+        upper = np.nextafter((values + error).max(axis=0), np.inf)
+        return np.stack((lower, upper))
+
+    tangents = bounds(wedges[0])
+    for net in wedges[1:]:
+        products = (tangents[:, None] * bounds(net)[None]).reshape(4, -1)
+        n = products.shape[1]
+        scale = np.max(np.abs(products), axis=0).sum()
+        margin = (n + 4) * (np.finfo(float).eps * scale + n * np.nextafter(0., 1.))
+        if products.min(axis=0).sum() > margin or products.max(axis=0).sum() < -margin:
+            return True
+    return False
+
+
 def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
                 u_lo, u_hi, v_lo, v_hi,
                 atol, rational, ptol_u, ptol_v,
@@ -1368,7 +1466,8 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
                 max_results=4_096,
                 initial_stack=None,
                 F_top=None, Pw_top=None, Qw_top=None, env_F=None,
-                tol_pool=None, unresolved_root_boxes=None):
+                tol_pool=None, unresolved_root_boxes=None,
+                unresolved_band=False):
     """Phase 2: find isolated intersections via subdivision + Newton + cutout.
 
     No boundary analysis, no overlap checks, no classifier.
@@ -1433,11 +1532,14 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
         left = C1_orig[:, None, :-1] * C2_orig[None, :, -1:]
         right = C2_orig[None, :, :-1] * C1_orig[:, None, -1:]
         root_net = left-right
-        root_source = np.max(np.abs(left)+np.abs(right), axis=(0, 1))
+        operands = np.abs(left)+np.abs(right)
+        root_source = np.max(operands, axis=(0, 1))
     else:
         root_net = C1_orig[:, None, :]-C2_orig[None, :, :]
-        root_source = None
+        operands = root_source = None
     residual_error = residual_roundoff_bound(root_net, depth=4, source_scale=root_source)
+
+    stationary = None
 
     def root_neighborhood_resolved(u, v, record=True):
         if tol_pool is not None:
@@ -1548,20 +1650,15 @@ def _phase2_ccx(F, C1, C2, C1_orig, C2_orig,
                 continue
             if _check_lipschitz(F_cell, atol_prune, w_sc):
                 continue
-
-        # Derivative sign pruning
-        Fv = F_cell[..., np.newaxis]
-        can_have_stationary = True
-        for ax in (range(2) if tol_pool is not None and zero_free else ()):
-            dF = bernstein_partial_derivative_coeffs(Fv, axis=ax)
-            coeffs = dF[..., 0]
-            # The cell includes its boundary: a zero derivative on a
-            # shared face can still carry an exact root on that face.
-            if np.min(coeffs) > 0 or np.max(coeffs) < 0:
-                can_have_stationary = False
-                break
-        if not can_have_stationary:
-            continue
+            if not constant_parameter:
+                if stationary is None:
+                    stationary = _stationarity_nets(
+                        C1_orig, C2_orig, root_net, rational, operands)
+                interior = u_lo < u0 and u1 < u_hi and v_lo < v0 and v1 < v_hi
+                if _excludes_stationary_point(
+                        stationary, u0, u1, v0, v1,
+                        project=interior and not unresolved_band):
+                    continue
 
         # L62: the vector-residual hull certifies "no exact zero on this
         # cell's closure" — a statement about the ZERO LEVEL SET, not about
@@ -2537,6 +2634,7 @@ def bez_ccx(
             F_top=F, Pw_top=Pw, Qw_top=Qw, env_F=env_F,
             tol_pool=(tol_pool if tier_active else None),
             unresolved_root_boxes=unresolved_root_boxes,
+            unresolved_band=residual_band_evidence and not overlap_found,
         )
         cells.spend(cells_used)
         if non_affine_overlap_fallback:

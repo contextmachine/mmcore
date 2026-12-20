@@ -105,6 +105,58 @@ for this last rounding check. This preserves the distinction between
 a rounded input isoline and the original surface. The witness is labeled
 `tolerance`.
 
+## Tangential contacts at patch edges
+
+The bounded solver intersects a curve with each candidate patch edge. A
+curve can follow an edge over several spans and leave it tangentially. The
+neighboring spans can then contain a long stretch within tolerance of a
+single endpoint. Subdividing that stretch into many candidate contacts and
+projecting between each pair can dominate the cost of the entire NURBS job.
+
+The [curve solver](../mmcore/numeric/intersection/ccx/_bez_ccx4.py) first
+checks the unsquared residual hull. In a planar problem embedded in 3D,
+the direction of smallest variation can be perpendicular to the plane.
+The solver tries the remaining principal directions too. A direction only
+excludes zero when its projected control coefficients have one strict sign
+beyond the roundoff bound.
+
+For curves $P(u)/w(u)$ and $Q(v)/z(v)$ with positive weights, let
+$R=Pz-Qw$, $A=P'w-Pw'$ and $B=Q'z-Qz'$. Once equality is excluded, an
+interior minimum of the distance must satisfy both $R\cdot A=0$ and
+$R\cdot B=0$. Differentiating the squared numerator alone would include
+terms from the changing weights. With nearly parallel tangents both
+equations can straddle zero over a long strip. The solver also tests
+
+$$
+(A\wedge B)\cdot(R\wedge B)=0,\qquad
+(A\wedge B)\cdot(R\wedge A)=0.
+$$
+
+Here $X\wedge Y$ collects $X_iY_j-X_jY_i$ for $i<j$. In 3D these are
+the components of a cross product up to order and sign. The first
+equation is $(A\cdot R)(B\cdot B)-(A\cdot B)(R\cdot B)=0$. Both
+equations follow from stationarity. Restricting the factors separately
+before bounding their dot products retains precision when both the
+separation and the angle between the tangents are small.
+
+The solver builds the Bernstein nets once per search, carrying absolute
+operand sums alongside the coefficients through the same products and
+restrictions. A strict sign must clear the resulting arithmetic envelope.
+The additional tests only apply inside a search interval without unresolved
+overlap evidence. Boundary contacts retain their separate endpoint search.
+Cells that can contain crossings continue through ordinary root isolation.
+
+For a surviving minimum, the bounded correction includes normal curvature
+when the resulting Hessian is positive definite. The original operands
+determine distance membership. Two tolerance candidates can share a
+representative when a Bernstein bound proves the whole affine path between
+their parameter pairs lies within tolerance. An inconclusive bound falls
+back to following the curved pairing. This step never merges two roots.
+
+Run `python examples/csx/overlap_nurbs_intersection_4.py` for the
+tangential departure example. Its expected result is a single joined
+overlap with no isolated points.
+
 ## Work limits and integration
 
 The native path supports degrees 1 through 8 in each parameter. It

@@ -748,15 +748,23 @@ def _tolerance_csx_overlap_certificate(C, S, atol, rational, ptol_t,
     """
     cartesian = S[..., :-1] / S[..., -1:] if rational else S
     points = np.asarray(cartesian).reshape(-1, cartesian.shape[-1])
-    diag = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0))) or 1.0
+    lower, upper = points.min(axis=0), points.max(axis=0)
+    diag = float(np.linalg.norm(upper - lower)) or 1.0
+    use_hull = not rational or bool(np.all(S[..., -1] > 0.))
+    eval_error = (8 * sum(S.shape[:2]) * np.finfo(float).eps
+                  * np.maximum(np.abs(lower), np.abs(upper)))
+    lower = np.nextafter(lower - (atol + eval_error), -np.inf)
+    upper = np.nextafter(upper + (atol + eval_error), np.inf)
     tiny = max(4096.0 * float(np.finfo(np.float64).eps), 1e-12) * max(1.0, diag)
     edge_pad = 1e-9
 
     curve_h = _to_homog_curve(C, rational)
     surface_h = _to_homog_surface(S, rational)
 
-    def _member(t, seed_uv):
+    def _member(t, seed_uv, *, screen=False):
         p = eval_curve(curve_h, float(t), rational=True)
+        if screen and use_hull and ((p < lower).any() or (p > upper).any()):
+            return None
         u, v, dist = _project_point_on_surface(
             p, surface_h, seed_uv[0], seed_uv[1], atol, True)
         u_cl = min(max(u, 0.0), 1.0)
@@ -769,20 +777,13 @@ def _tolerance_csx_overlap_certificate(C, S, atol, rational, ptol_t,
     # --- (1) arming: coarse scan for ANY on-surface stretch -------------
     parameter_low, parameter_high = map(float, parameter_range)
     coarse = np.linspace(parameter_low, parameter_high, 17)
-    seed = (0.5, 0.5)
-    hits = []
     for t in coarse:
-        _p, u, v, d = _member(float(t), seed)
-        if d <= atol:
-            hits.append(float(t))
-            seed = (u, v)
-    if not hits:
+        sample = _member(t, (0.5, 0.5), screen=True)
+        if sample is not None and sample[-1] <= atol:
+            break
+    else:
         return None
 
-    # A no-hit arming scan costs 17 projections; the dense pass below is
-    # the expensive part and is billed separately by the caller (a flat
-    # combined price tripped the §11.5 work-drift gate on nested cut-face
-    # calls, which routinely arm-and-miss).
     if on_dense is not None:
         on_dense()
 
@@ -795,12 +796,16 @@ def _tolerance_csx_overlap_certificate(C, S, atol, rational, ptol_t,
     seed = (0.5, 0.5)
     S64 = np.asarray(S, dtype=np.float64)
     for k, t in enumerate(ts):
-        p, u, v, d = _member(float(t), seed)
-        inside[k] = d <= atol
+        sample = _member(t, seed, screen=True)
+        if sample is None:
+            continue
+        p, u, v, d = sample
+        if not d <= atol:
+            continue
+        inside[k] = True
         res[k] = d
-        uvs[k] = (u, v)
-        if inside[k]:
-            seed = (u, v)
+        seed = (u, v)
+        uvs[k] = seed
         s_pt, s_du, s_dv = eval_surface_d1(surface_h, u, v, rational=True)
         n_vec = np.cross(s_du, s_dv)
         n_len = float(np.linalg.norm(n_vec))
@@ -1656,6 +1661,8 @@ def _phase2_isolated_search(
 
     _, Pw = extract_weights(C_sub, rational=rational)
     _, Sw = extract_weights(S, rational=rational)
+    curve_h = _to_homog_curve(C_orig, rational)
+    surface_h = _to_homog_surface(S_orig, rational)
     strict_root_tol = _strict_csx_root_tol(C_orig, S_orig, rational)
     G_original = (_residual_vec_net(C_orig, S_orig, rational)
                   if source_residual is None else source_residual[0])
@@ -1876,7 +1883,7 @@ def _phase2_isolated_search(
         # this was bounded) forced a full subdivision cascade along the
         # boundary of every excluded root neighborhood.
         t_sol, u_sol, v_sol, G, last_step = newton_csx(
-            C_orig, S_orig, t_mid, u_mid, v_mid, rational=rational,
+            curve_h, surface_h, t_mid, u_mid, v_mid, rational=True,
             bounds=(t0, t1, u0, u1, v0, v1),
         )
 

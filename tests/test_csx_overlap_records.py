@@ -63,11 +63,11 @@ def _ends(overlap):
     return [tuple(float(overlap[k][i]) for k in ('t_range', 'u_range', 'v_range')) for i in (0, 1)]
 
 
-def _assert_ends_on_both_operands(curve, surface, overlaps):
+def _assert_ends_on_both_operands(curve, surface, overlaps, tolerance=ATOL):
     for overlap in overlaps:
         for t, u, v in _ends(overlap):
             point = np.asarray(evaluate_nurbs_curve(curve, t, d_order=0)['C'])
-            assert np.linalg.norm(point - _surface_point(surface, u, v)) <= ATOL
+            assert np.linalg.norm(point - _surface_point(surface, u, v)) <= tolerance
 
 
 @pytest.mark.parametrize('case, source, direction, side', [(1, 1, 'u', 0), (2, 1, 'u', 0), (3, 0, 'v', 1)])
@@ -191,3 +191,30 @@ def test_generator_on_the_seam_of_a_cone_gives_one_record_per_side():
     assert all(_near(u, 0., ptol_u) for u in low['u_range'])
     assert all(_near(u, 1., ptol_u) for u in high['u_range'])
     _assert_ends_on_both_operands(curve, surface, overlaps)
+
+
+@pytest.mark.parametrize('tolerance', [ATOL, 1e-6])
+@pytest.mark.parametrize('direction', [1, -1])
+def test_tangential_departures_preserve_joined_edge_overlap_in_budget(direction, tolerance):
+    curve = NURBSCurveTuple(
+        3, np.array([0., 0., 0., 1., 2., 3., 4., 4., 4.]),
+        np.column_stack((
+            [0., 32., 96., 160., 224., 256.],
+            np.array([48., 32., 0., 0., 32., 48.]) - 5e-9,
+            [-16., 0., 0., 0., 0., 16.],
+        ))[::direction].copy(), np.ones(6))
+    surface = NURBSSurfaceTuple(
+        2, 3, np.array([0., 0., 1., 1.]), np.array([0., 0., 0., .5, 1., 1., 1.]),
+        np.array([[[64.*v, height + u*(8.+v), 32.*u]
+                   for v, height in zip((0., 1., 3., 4.), (64., 0., 0., 64.))]
+                  for u in (0., 1.)]), np.ones((2, 4)))
+    roots, overlaps, status = nurbs_csx(curve, surface, tol=tolerance, max_cells=3500)
+    assert status['complete'] and status['boundary_topology_complete'], status
+    assert not status['budget_exhausted'] and status['cells_processed'] <= 3500
+    assert not roots and len(overlaps) == 1
+    span = overlaps[0]
+    assert span['t_range'] == pytest.approx((1., 3.))
+    assert span['u_range'] == pytest.approx((0., 0.))
+    assert span['v_range'] == pytest.approx((.25, .75)[::direction])
+    assert len(span['joined_local_certificates']) == 1
+    _assert_ends_on_both_operands(curve, surface, overlaps, tolerance)
