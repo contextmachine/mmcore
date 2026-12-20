@@ -1,8 +1,3 @@
-"""NURBS curve-surface intersection using the v4 sq-dist Bezier CSX.
-
-Drop-in replacement for nurbs_csx from _ncsx.py, using _bez_csx4.bez_csx
-instead of the old recursive subdivision approach.
-"""
 from __future__ import annotations
 
 import numpy as np
@@ -20,6 +15,7 @@ from mmcore.nurbs._nurbs_param_tol import (
 from mmcore.numeric.bvh.lbvh import AABB, build_bvh, bvh_intersect
 
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx as bez_csx_v4
+from mmcore.numeric.intersection.csx._hybrid import CSXContext
 from mmcore.numeric.intersection._parameter_mapping import (
     map_isolated, map_overlap, reject_parameter_aliases, strip_mapping_metadata,
 )
@@ -410,6 +406,7 @@ def nurbs_csx(
         0, int(kwargs.get('max_results', _DEFAULT_MAX_RESULTS)))
     status = _new_status(aggregate_max_cells, aggregate_max_results)
     bezier_kwargs = _bezier_limit_kwargs(kwargs)
+    bezier_kwargs["_context"] = CSXContext()
 
     for a, b in candidates:
         seg = curve_segs[a.object]

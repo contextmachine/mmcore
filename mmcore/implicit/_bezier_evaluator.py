@@ -275,6 +275,21 @@ class BezierImplicit:
         object.__setattr__(self, "_box_grid", _BoxGrid.build(boxes))
         object.__setattr__(self, "report", report)
 
+    def _power_coefficients(self) -> np.ndarray:
+        polynomial = self._polynomial
+        coefficients = np.zeros((self.report.degree + 1,) * 3)
+        if isinstance(polynomial, _PackedPolynomial):
+            coefficients[tuple(polynomial.values.exponents)] = polynomial.values.weights[0]
+        else:
+            coefficients[0, 0, 0] = polynomial.constant
+            axes = np.eye(3, dtype=int)
+            for i, x in enumerate(axes):
+                coefficients[tuple(x)] = polynomial.linear[i]
+                if polynomial.quadratic is not None:
+                    for j in range(i, 3):
+                        coefficients[tuple(x + axes[j])] = polynomial.quadratic[i, j]
+        return coefficients
+
     def _normalized_points(self, points: np.ndarray) -> tuple[np.ndarray, tuple[int, ...]]:
         points = np.asarray(points)
         if not points.ndim or points.shape[-1] != 3:

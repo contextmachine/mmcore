@@ -3443,6 +3443,14 @@ def test_march_stops_when_it_stops_advancing():
     import numpy as np
     import mmcore.numeric.intersection.ssx._bez_ssx5 as bm
 
+    from mmcore.numeric.bern import de_casteljau_split_nd
+
+    def lower_right(surface):
+        net = np.concatenate([surface, np.ones((*surface.shape[:2], 1))], axis=2)
+        _, right = de_casteljau_split_nd(net, axis=0, t=.5)
+        lower, _ = de_casteljau_split_nd(right, axis=1, t=.5)
+        return lower
+
     seen = []
     orig = bm._march_to_boundary
 
@@ -3460,6 +3468,14 @@ def test_march_stops_when_it_stops_advancing():
     try:
         t0 = time.time()
         test_two_isolated_tangent_points_same_cell()
+        first, second = map(lower_right, _double_touch_asym())
+        s = .8 - np.sqrt(np.finfo(float).eps)
+        start = np.array([s, 1., s/2, 1.])
+        guard_stats = {}
+        bm._march_to_boundary(
+            first, second, start, rational=True, max_points=1024, stats=guard_stats,
+            direction_hint=np.array([0., -2., 0., -1.])/np.sqrt(5.))
+        assert guard_stats.get("no_progress"), guard_stats
         elapsed = time.time() - t0
     finally:
         bm._march_to_boundary = orig

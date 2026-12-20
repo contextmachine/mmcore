@@ -17,6 +17,7 @@ Architecture:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import product
 import math
 from typing import Optional
@@ -33,6 +34,7 @@ from mmcore.numeric.intersection._sq_dist_classify import (
     _check_min_of_net, _check_lipschitz, _weight_max_product,
 )
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx
+from mmcore.numeric.intersection.csx._hybrid import CSXContext
 from mmcore.numeric.intersection._deflate import minors_Tpsi_from_control_nets
 from mmcore.numeric._aabb import aabb, aabb_intersect
 
@@ -449,6 +451,14 @@ def _invert_point_on_surface(S_h, P, rational=True, grid=4, iters=12):
         if float(np.linalg.norm(step)) < 1e-14:
             break
     return u, v
+
+
+def _has_pinched_boundary(surface_h, atol):
+    for edge in (surface_h[0], surface_h[-1], surface_h[:, 0], surface_h[:, -1]):
+        points = edge[:, :3] / edge[:, 3:]
+        if np.max(np.linalg.norm(points - points[0], axis=1)) <= atol:
+            return True
+    return False
 
 
 def _curve_geometry_collapsed(C, rational=True) -> bool:
@@ -7365,6 +7375,8 @@ def bez_ssx(
     # as rim evidence, and reason attribution below distinguishes this
     # STRUCTURAL truncation from a genuine work-budget one.
     uncertified_overlap_spans = []
+    pinched = _has_pinched_boundary(S1_h_top, atol) or _has_pinched_boundary(S2_h_top, atol)
+    csx_context = CSXContext(probe_limit=0) if pinched else CSXContext()
 
     def _run_csx(
         curve, surface, *, local_truncation_is_soft=False,
@@ -7383,7 +7395,7 @@ def bez_ssx(
             attempt_kwargs['max_results'] = int(csx_max_results)
             if csx_max_depth is not None:
                 attempt_kwargs['max_depth'] = int(csx_max_depth)
-            attempt_result = bez_csx(curve, surface, **attempt_kwargs)
+            attempt_result = bez_csx(curve, surface, _context=csx_context, **attempt_kwargs)
             attempt_used = max(
                 0, int(attempt_result.get('cells_processed', 0)))
             if not budget.charge_cells(attempt_used, "csx"):
@@ -8383,7 +8395,7 @@ def bez_ssx(
                 break
             curve = _extract_isoline(cell.g1.surface, s1_axis, local)
             contacts = _query_cut_face_contacts(
-                _run_csx, curve, cell.g2.surface,
+                partial(_run_csx, _isoline=(cell.g1.surface, s1_axis, local)), curve, cell.g2.surface,
                 [piece.surface for piece in g2_pieces], s2_axis - 2,
                 s2_local_cuts, atol, budget)
             _register_cut_contacts(cell, contacts, s1_axis, value, cut_index,
@@ -8396,7 +8408,7 @@ def bez_ssx(
                 break
             curve = _extract_isoline(cell.g2.surface, s2_axis - 2, local)
             contacts = _query_cut_face_contacts(
-                _run_csx, curve, cell.g1.surface,
+                partial(_run_csx, _isoline=(cell.g2.surface, s2_axis - 2, local)), curve, cell.g1.surface,
                 [piece.surface for piece in g1_pieces], s1_axis,
                 s1_local_cuts, atol, budget)
             _register_cut_contacts(cell, contacts, s2_axis, value, cut_index,

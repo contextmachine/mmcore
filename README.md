@@ -250,7 +250,7 @@ You can find a detailed algorithm explanation here [surface_closest_point.md](./
 ### 4. Advance CAD Algorithms
 Algorithms for finding all intersections are fundamental in CAD.  In mmcore there are robust implementations for parametric NURBS objects:
 - **CCX** (Curve Curve Intersection)  
-- **CSX** (Curve Surface Intersection)
+- **CSX** (Curve Surface Intersection) · [Bézier solver, tolerance policy and replay benchmark](docs/bezier_csx.md)
 - **SSX** (Surface Surface Intersection)
 
 Also in experimental mode there are implementations for implicit and procedural objects. However, at the moment it is not guaranteed to find all intersections in the general case (we are working on it).

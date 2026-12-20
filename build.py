@@ -78,7 +78,19 @@ if sys.platform == "win32":
 # see pyproject.toml for other metadata
 # mmcore/numeric/algorithms/moller.pyx
 
+csx_dir = "mmcore/numeric/intersection/csx/_hybrid"
+csx_fp_args = ["/fp:strict"] if sys.platform == "win32" else ["-fno-fast-math", "-ffp-contract=off"]
+
 cython_extensions = [
+    Extension(
+        "mmcore.numeric.intersection.csx._hybrid.native",
+        [f"{csx_dir}/native.pyx"],
+        depends=[f"{csx_dir}/{name}.hpp" for name in ("interval", "field", "contact", "search")],
+        language="c++",
+        define_macros=[("NOMINMAX", "1")] if sys.platform == "win32" else [],
+        extra_compile_args=cpp_compile_args + compile_args + csx_fp_args,
+        include_dirs=include_dirs + [csx_dir],
+    ),
     Extension(
         "mmcore.numeric._bern_homog",
         ["mmcore/numeric/_bern_homog.pyx"],

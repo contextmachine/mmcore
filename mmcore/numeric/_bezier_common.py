@@ -357,6 +357,8 @@ def newton_csx(
                 last_dt = tn - t
                 last_du = un - u
                 last_dv = vn - v
+                if tn == t and un == u and vn == v:
+                    return tn, un, vn, Gn, (last_dt, last_du, last_dv)
                 t, u, v = tn, un, vn
                 accepted = True
                 break
@@ -496,6 +498,9 @@ def restrict_net_axis(F, axis, lo, hi, cell_lo, cell_hi):
         F[..., np.newaxis], axis, lo, hi, cell_lo, cell_hi)[..., 0]
 
 
+_COLLAPSE_EPS = 128.0 * np.finfo(float).eps
+
+
 def geometry_collapsed(points) -> bool:
     """All Cartesian control points coincide within 128·ε of their extent.
 
@@ -511,5 +516,5 @@ def geometry_collapsed(points) -> bool:
     pts = pts.reshape(-1, pts.shape[-1])
     delta = pts - pts[0]
     scale = max(1.0, float(np.max(np.abs(delta))))
-    eps = 128.0 * np.finfo(float).eps * scale
+    eps = _COLLAPSE_EPS * scale
     return float(np.max(np.linalg.norm(delta, axis=-1))) <= eps

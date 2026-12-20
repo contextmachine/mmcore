@@ -1,0 +1,158 @@
+# Bézier curve–surface intersection
+
+`bez_csx` intersects a spatial Bézier curve with the **bounded** tensor-product
+patch. The curve parameter `t` and both surface parameters `u, v` lie in the
+closed unit interval. The same engine handles the Bézier pieces of
+`nurbs_csx` and the boundary and cut curves of `bez_ssx`.
+
+```python
+import numpy as np
+from mmcore.numeric.intersection.csx import bez_csx
+
+C = np.array([[-40., 0., 0., 1.], [40., 0., 0., 1.]])
+S = np.array([[[x*w, y*w, z*w, w] for y in (-20., 20.)]
+              for x, z, w in ((-60., 15., 17/16), (0., -17., 15/16), (60., 15., 17/16))])
+
+result = bez_csx(C, S, atol=1e-5)
+assert result["boundary_topology_complete"] and not result["budget_exhausted"]
+point, = result["isolated"]
+assert (point["t"], point["u"], point["v"]) == (0.5, 0.5, 0.5)
+assert not result["overlaps"]
+```
+
+With `rational=True` (the default), supply homogeneous controls
+`(w*x, w*y, w*z, w)` with positive finite weights. With `rational=False`,
+supply three Cartesian coordinates. Use `atol` in the same units as the geometry.
+
+## Reading the result
+
+- An isolated event contains `t`, `u`, `v` and `point`. The point is checked
+  on both operands. An isolated touch can produce one record. Two resolved
+  crossings remain separate even when their distance is below `atol`.
+  Several UV preimages can share a curve parameter.
+- An overlap contains `t_range`, `u_range`, `v_range`. Index 0 on all three
+  gives the start in curve order. Index 1 gives the end. The UV coordinates
+  may decrease. A tolerance overlap can carry `boundary_contacts` for SSX.
+  The bounded parametric solver still handles sustained CAD coincidence,
+  including the existing sampled overlap policy.
+- Check `parameter_fibers` for a free parameter. Inspect `budget_exhausted`
+  and `boundary_topology_complete` together before relying on an exhaustive
+  answer. `cells_processed` includes the native attempt and any fallbacks.
+  The default tolerance tier does not guarantee an exact root census.
+- No general search for interior minima of the distance is performed.
+  In the example above, translating the segment to z = −0.0005 at
+  `atol=0.001` gives zero events. At z = +0.0005 it gives two.
+  A point at a parameter boundary may still represent a tolerance contact.
+
+## Implicit separation
+
+`field="quadric"` fits a quadratic in a local frame for each distinct
+target. `field="none"` allows comparison with the same interval search
+without this filter. A previously built [signed implicit evaluator](bezier_implicit.md)
+of degree 1 through 12 may be supplied as `field=model`. CSX does not call
+`build_implicit` internally. Fitting the full signed model for each cut can
+cost more than solving the intersection.
+
+For a polynomial $F$ of degree $d$ and positive homogeneous net $H=(A,W)$,
+the native code builds scaled Bernstein coefficients of
+
+$$
+N_H=W^d F((A-oW)/(sW)),\qquad D_H=W^d.
+$$
+
+Here $o,s$ are the field origin and scale. At any source intersection
+$F(C(t))=F(S(u,v))$. The hull of coefficient ratios $N_S/D_S$ encloses
+the field on the actual patch. If this hull is $[a,b]$, the curve must
+satisfy $N_C-aD_C\geq0$ and $N_C-bD_C\leq0$. A bound on the gradient in
+the expanded target hull pads the interval for CAD boundary contacts.
+The code recomputes these bounds on the supplied controls even for a
+cached signed model. A zero of the fitted polynomial alone cannot establish
+a hit or its multiplicity.
+
+## Source search
+
+The [native kernel](../mmcore/numeric/intersection/csx/_hybrid/search.hpp)
+clips the two positive-weight control nets in Cartesian directions and
+along rows of a midpoint inverse Jacobian. Each direction supplies a
+necessary range for all three parameters. The implementation avoids
+building a full trivariate distance tensor on this path.
+
+For the residual $G=C-S$ in a local unit box and a fixed approximate
+inverse $B$, it encloses $x-BG(x)$. Disjointness excludes a root.
+Strict containment with $\|I-BJ_G\|_\infty<1$ establishes a unique root.
+An a posteriori correction bound localizes the representative. Curve
+ends and patch edges have separate stationarity, Hessian, distance
+and local injectivity checks. Unresolved regions remain the responsibility
+of the next solver.
+
+An inconclusive search can trigger exact dyadic reductions for full-rank
+bilinear patches, lines against ruled patches and affine parallelograms.
+For example, with $M=[H_{00},H_{01},H_{10},H_{11}]$ and
+$Z=\mathrm{sign}(\det M)\,\mathrm{adj}(M)H_C$, the bilinear carrier equation
+is $Z_0 Z_3-Z_1 Z_2=0$. Nonnegative coordinates enforce chart membership.
+For an identity, sign partition gives paired intervals and isolated cuts.
+The scalar multiplicity, when reported, belongs to this eliminant.
+
+For a general stalled box the solver tries a stationary triple. Exact
+source coincidence and tangency plus a strict signed curvature bound
+can establish a single regular double contact in a neighborhood. The
+complement is still searched. A precision retry can instead re-restrict
+and recenter the operands with rational arithmetic. A rounded contact
+requires an empty equality search, exact stationarity, a componentwise
+weighted half-ULP input allowance at fixed weights and the geometric
+residual check. For SSX cuts the parent surface supplies the controls
+for this last rounding check. This preserves the distinction between
+a rounded input isoline and the original surface. The witness is labeled
+`tolerance`.
+
+## Work limits and integration
+
+The native path supports degrees 1 through 8 in each parameter. It
+requires IEEE binary64, gradual underflow and round-to-nearest. The
+Cython extension is built by `python build.py` with C++17 and strict
+floating-point options. It owns the copied target data and releases
+the GIL during preparation and search.
+
+Each NURBS CSX or Bézier SSX job reuses up to 32 targets keyed by controls,
+shape, tolerance and field. A standalone call keeps no global cache.
+The first attempt reserves at most 512 units and one third of the cell
+allowance. A bounded exact or precision retry draws at most 4,096 units
+and one third of what remains. The parametric fallback receives the
+unspent balance. Its Newton and projection loops stop on an accepted
+step that leaves every parameter unchanged.
+
+Explicit `max_depth`, `tolerance_tier=False`, source residual proofs, small
+budgets and collapsed curves use the parametric solver directly.
+For SSX, a boundary control row or column confined to a tolerance ball
+around its first point selects the conservative path for that job.
+This preserves the existing singular search and its partial status
+on pinched patches. It does not resolve the cone apex or change the
+SSX chord sampling policy.
+
+## Reproducing the comparison
+
+Run from the root of a built checkout.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -m pytest -q tests/test_csx_hybrid.py
+python -m examples.csx.benchmark_bezier_csx --repeats 5 --ssx
+```
+
+The [frozen replay](../examples/csx/bez_csx_replay.jsonl) contains the
+304 boundary and cut queries captured from Bézier SSX cases 5–11 on
+[1dfb037](https://github.com/contextmachine/mmcore/commit/1dfb0372b51ec918fc2539177fa5a4a4390abec5).
+Each line carries the homogeneous inputs, original calling convention,
+allowances and reference parameter triples, paired spans and contacts.
+All 304 reference calls completed without a fiber. The replay checks
+the records, status, budget and original-operand distances outside the
+timed call. It reports the sum of per-case median times and per-query
+percentiles. The SSX option runs the seven surface pairs three times and
+checks branch type, closure, point count, status and vertex residuals.
+
+The optional `--smlib` comparison expects a local `_smlib_bridge` exposing
+`csx(curve_dict, surface_dict, tolerance)`. It times the complete batch of
+homogeneous queries through both Python interfaces, including conversion
+and event extraction, and reports the median of three runs after warmup.
+It counts each engine's points and ranges separately. SMLib is not a
+dependency of mmcore or of the tests.

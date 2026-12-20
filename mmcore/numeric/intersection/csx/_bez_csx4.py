@@ -1,13 +1,3 @@
-"""Bezier curve-surface intersection using squared-distance Bernstein net classification.
-
-This module implements a subdivision-based CSX algorithm that uses the
-squared-distance net ``||C(t) - S(u,v)||^2`` in trivariate Bernstein form
-to classify cells as NO_INTERSECTION, UNIQUE_ISOLATED, OVERLAP,
-BOUNDARY_ZERO, or INDETERMINATE.
-
-Structurally identical to the CCX algorithm in ``_bez_ccx4.py`` but one
-dimension larger (trivariate sq-dist net).
-"""
 from __future__ import annotations
 
 from math import comb
@@ -19,6 +9,7 @@ from mmcore.numeric._bezier_common import _compute_remaining_intervals
 from mmcore.numeric.aabb import aabb_offset
 from mmcore.numeric._aabb import aabb_intersect, aabb
 from mmcore.numeric._work_budget import DownCounter
+from mmcore.numeric.intersection.csx._hybrid import CSXContext
 from mmcore.numeric.bern import (
     de_casteljau_split_nd, bernstein_boundary_nd,
     bernstein_partial_derivative_coeffs,
@@ -27,7 +18,7 @@ from mmcore.numeric.bern_sq_dist import curve_surface_distance_squared_net_homog
 from mmcore.numeric._bezier_common import (
     extract_weights, eval_curve, eval_surface, eval_curve_d1, eval_surface_d1,
     newton_csx, bernstein_product_1d, subdivide_curve, subdivide_sq_dist_net,
-    restrict_net_axis, restrict_net_axis_v, geometry_collapsed,
+    restrict_net_axis, restrict_net_axis_v, geometry_collapsed, _to_homog_curve, _to_homog_surface,
 )
 from mmcore.numeric.intersection.ccx._bez_ccx4 import bez_ccx as bez_ccx_v4
 # Shared with ccx's twin: both centerings run the same four roundings.
@@ -761,16 +752,17 @@ def _tolerance_csx_overlap_certificate(C, S, atol, rational, ptol_t,
     tiny = max(4096.0 * float(np.finfo(np.float64).eps), 1e-12) * max(1.0, diag)
     edge_pad = 1e-9
 
+    curve_h = _to_homog_curve(C, rational)
+    surface_h = _to_homog_surface(S, rational)
+
     def _member(t, seed_uv):
-        p = eval_curve(C, float(t), rational=rational)
+        p = eval_curve(curve_h, float(t), rational=True)
         u, v, dist = _project_point_on_surface(
-            p, S, seed_uv[0], seed_uv[1], atol, rational)
+            p, surface_h, seed_uv[0], seed_uv[1], atol, True)
         u_cl = min(max(u, 0.0), 1.0)
         v_cl = min(max(v, 0.0), 1.0)
         if (u_cl, v_cl) != (u, v):
-            s_pt = eval_surface(
-                np.asarray(S, dtype=np.float64), u_cl, v_cl,
-                rational=rational)
+            s_pt = eval_surface(surface_h, u_cl, v_cl, rational=True)
             dist = float(np.linalg.norm(p - s_pt))
         return p, u_cl, v_cl, float(dist)
 
@@ -809,7 +801,7 @@ def _tolerance_csx_overlap_certificate(C, S, atol, rational, ptol_t,
         uvs[k] = (u, v)
         if inside[k]:
             seed = (u, v)
-        s_pt, s_du, s_dv = eval_surface_d1(S64, u, v, rational=rational)
+        s_pt, s_du, s_dv = eval_surface_d1(surface_h, u, v, rational=True)
         n_vec = np.cross(s_du, s_dv)
         n_len = float(np.linalg.norm(n_vec))
         signed[k] = (float(np.dot(p - s_pt, n_vec / n_len))
@@ -1367,6 +1359,8 @@ def _project_point_on_surface(pt, S, u_seed, v_seed, atol, rational, max_it=20):
             vn = max(0.0, min(1.0, v + step * delta[1]))
             Gn = eval_surface(S, un, vn, rational=rational) - pt
             if float(np.dot(Gn, Gn)) <= g2:
+                if un == u and vn == v:
+                    return un, vn, float(np.linalg.norm(Gn))
                 u, v = un, vn
                 break
             step *= 0.5
@@ -1642,6 +1636,7 @@ def _phase2_isolated_search(
     known_points=None,
     max_depth=64, max_cells=50_000, max_results=4_096,
     exact_topology=False,
+    relative_split=False,
     unresolved_root_boxes=None,
     obligation_diagnostics=None,
     source_residual=None,
@@ -2087,8 +2082,9 @@ def _phase2_isolated_search(
                     obligation_diagnostics['unresolved_obligations_complete'] = False
             continue
 
-        # Subdivide along the axis with the largest span
-        spans = [t1 - t0, u1 - u0, v1 - v0]
+        spans = t_span, u_span, v_span
+        if relative_split and not exact_topology and all(0. < p < math.inf for p in (ptol_t, ptol_u, ptol_v)):
+            spans = t_span / ptol_t, u_span / ptol_u, v_span / ptol_v
         axis = int(np.argmax(spans))
         if exact_topology:
             lo, hi = ((t0, t1), (u0, u1), (v0, v1))[axis]
@@ -2262,13 +2258,12 @@ def bez_csx(
     source_residual=None,
     source_exact_root=None,
     source_exact_root_work=0,
+    *,
+    field="quadric",
+    _context=None,
+    _isoline=None,
 ) -> dict:
-    """Bezier curve-surface intersection via two-phase architecture.
-
-    Phase 1: Find boundary intersections and overlaps on the initial patch.
-             These can ONLY exist at the boundaries of the original objects.
-    Phase 2: Search for isolated intersections on the remaining curve intervals
-             via subdivision + Newton. No boundary analysis or overlap checks.
+    """Bezier curve-surface intersection.
 
     Parameters
     ----------
@@ -2320,6 +2315,32 @@ def bez_csx(
         ``budget_exhausted``, ``cells_processed``, and
         ``boundary_topology_complete``.
     """
+    context = CSXContext(field, cache_size=0) if _context is None else _context
+    cells = DownCounter(max_cells)
+    cap = int(max_results)
+    context.last = {}
+    if (source_residual is None and tolerance_tier and max_depth is None and cap > 0
+            and 0 < context.probe_limit <= cells.remaining and math.isfinite(atol) and atol > 0):
+        result = context.probe(C, S, atol, rational, cells, cap, _isoline)
+        if result is not None:
+            return context.finish(result)
+    else:
+        context._fallback("delegated")
+    result = _bez_csx_pp(
+        C, S, atol=atol, rational=rational, max_depth=max_depth, max_cells=cells.remaining,
+        max_results=cap, tolerance_tier=tolerance_tier, source_residual=source_residual,
+        source_exact_root=source_exact_root, source_exact_root_work=source_exact_root_work,
+        relative_split=cells.processed > 0,
+    )
+    result["cells_processed"] += cells.processed
+    return context.finish(result)
+
+
+def _bez_csx_pp(
+    C, S, atol=1e-3, rational=True, max_depth=None, max_cells=100_000, max_results=4_096,
+    tolerance_tier=True, source_residual=None, source_exact_root=None, source_exact_root_work=0,
+    *, relative_split=False,
+):
     C = np.asarray(C, dtype=np.float64)
     S = np.asarray(S, dtype=np.float64)
 
@@ -2927,6 +2948,7 @@ def bez_csx(
             max_depth=max_depth, max_cells=phase2_cell_limit,
             max_results=max_results - _contact_count(),
             exact_topology=exact_topology,
+            relative_split=relative_split,
             unresolved_root_boxes=search_unresolved_boxes,
             obligation_diagnostics=phase2_obligations,
         )
