@@ -4,6 +4,8 @@
 patch. The curve parameter `t` and both surface parameters `u, v` lie in the
 closed unit interval. The same engine handles the Bézier pieces of
 `nurbs_csx` and the boundary and cut curves of `bez_ssx`.
+See [NURBS intersection and knot contacts](nurbs_intersections.md) for
+span selection, assembly and the treatment of internal knots.
 
 ```python
 import numpy as np

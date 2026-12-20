@@ -6,6 +6,8 @@ The solver accepts either surface representation described in
 four-parameter polylines, points, singularities and overlap regions.
 `atol` is a distance in model units. Check `complete` and
 `status["reasons"]` before using the topology.
+See [NURBS intersection and knot contacts](nurbs_intersections.md) for
+span selection, assembly and the treatment of internal knots.
 
 The same algorithm handles the two rational patches in case 14 and
 free-form patches. There is no cone recognizer in the solver.
