@@ -57,10 +57,15 @@ takes place on a unit interval.
   on a collapsed edge. Check this list even when both other results are
   `None`.
 
-In [overlap example 5](../examples/csx/overlap_nurbs_intersection_5.py),
-the first span ends and the second begins at `t = 65.51258758`. The two
-UV pairs are approximately `(177.72, 0)` and `(0, 67.97)`. Joining solely
-by the curve parameter would discard that change of surface coordinates.
+![A curve follows the edge of a curved patch over one interval on the left. On the right a curve wraps around a torus, crossing the seam. Green marks the overlaps.](csx-overlaps.svg)
+
+On the left, [example 4](../examples/csx/overlap_nurbs_intersection_4.py)
+returns one overlap. Only the green part of the curve follows the edge.
+On the right, [example 5](../examples/csx/overlap_nurbs_intersection_5.py)
+returns two overlaps even though the green curve is continuous in space.
+The first span ends and the second begins at `t = 65.51258758`. The two UV
+pairs are approximately `(177.72, 0)` and `(0, 67.97)`. Joining solely by
+the curve parameter would discard that change of surface coordinates.
 
 `nurbs_csx` returns a list of dictionaries or `None` for each of the
 first two values. [`nurbs_ccx`](ccx_v4_algorithm.md) returns structured

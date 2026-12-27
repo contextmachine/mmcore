@@ -11,10 +11,14 @@ Bézier and NURBS geometry, intersect curves and surfaces, and recover the
 parameters of each intersection on the original inputs. The solvers use
 NumPy arrays and compiled Cython, C and C++ kernels.
 
-![An oblique cylinder section in 3D, unwrapped in cylinder parameters and mapped into plane parameters. The diamonds mark the same point on the seam.](https://raw.githubusercontent.com/contextmachine/mmcore/tiny/docs/ssx-section.svg)
+## A NURBS intersection bestiary
 
-*One intersection, three views. The ellipse crosses the cylinder seam at the
-diamond. The two ends of the middle trace represent the same point in space.*
+Nineteen pairs of surfaces and one visiting curve. Green marks where they meet.
+
+![Twenty NURBS intersection examples in five rows, from crossed cylinders and tangent cones to an interior loop. Two green dots mark the line through a cylinder.](https://raw.githubusercontent.com/contextmachine/mmcore/tiny/docs/nurbs-bestiary.svg)
+
+[View full size](https://raw.githubusercontent.com/contextmachine/mmcore/tiny/docs/nurbs-bestiary.svg) ·
+[Find the source for each case](https://github.com/contextmachine/mmcore/blob/tiny/docs/general_ssx.md#bestiary)
 
 ## Install
 
@@ -32,8 +36,8 @@ docker pull ghcr.io/contextmachine/mmcore:tiny
 
 ## Slice a cylinder
 
-The figure shows a unit cylinder cut by the plane `z = x/2`. Both inputs
-are bounded NURBS surfaces. This example needs only the base installation.
+Cut a unit cylinder with the plane `z = x/2`. Both inputs are bounded
+NURBS surfaces. This example needs only the base installation.
 
 ```python
 from mmcore.construction import cylinder_surface, nurbs_surface
@@ -55,7 +59,13 @@ for branch in result["branches"]:
 This cut produces one closed branch and prints `transversal True`. Each row
 of `xyz` is a point on the intersection polyline. In the corresponding row
 of `stuv`, the first two coordinates locate it on the cylinder and the last
-two on the plane. Keep both seam samples when working in parameter space.
+two on the plane.
+
+![An elliptical section in 3D, the same trace unwrapped on the cylinder, and its parameter loop on the plane. Diamonds mark the cylinder seam.](https://raw.githubusercontent.com/contextmachine/mmcore/tiny/docs/ssx-section.svg)
+
+*The diamonds mark one point in space. It appears at both ends of the
+unwrapped cylinder trace in the middle. Keep both samples when working
+in parameter space.*
 
 ## Choose an intersection solver
 

@@ -10,10 +10,10 @@ space and parameters on both surfaces in their original knot domains.
 ![One closed elliptical section, its two seam endpoints on the cylinder and its closed parameter loop on the plane.](ssx-section.svg)
 
 The [README example](../README.md#slice-a-cylinder) cuts a cylinder along
-`z = x/2`. The spatial curve is an ellipse. In the plane's parameters it
-looks circular because `u` and `v` scale the horizontal coordinates `x` and
-`y` equally. In the cylinder's parameters the curve runs from one edge of
-the parameter rectangle to the other.
+`z = x/2`. On the left, the green curve is an ellipse in space. In the
+middle, the same curve runs between opposite edges of the cylinder's
+parameter rectangle. On the right, it looks circular because the plane's
+parameters `u` and `v` scale the horizontal coordinates `x` and `y` equally.
 
 The following check evaluates both surfaces at every returned vertex.
 
@@ -45,7 +45,7 @@ for surface, params in ((wall, stuv[:, :2]), (plane, stuv[:, 2:])):
 operation needs fitted splines, fit them separately and check the fit
 against both sources.
 
-**At the diamond**, `(s, t) = (0, 0.75)` and `(1, 0.75)` both map to
+**At the seam**, `(s, t) = (0, 0.75)` and `(1, 0.75)` both map to
 `(1, 0, 0.5)`. On the plane that point has `(u, v) = (5/6, 0.5)`.
 Keep the paired rows. Interpolating directly from `s = 1` to `s = 0`
 would send the path around the cylinder. Split the parameter trace at
@@ -55,6 +55,12 @@ the seam or unwrap that coordinate before interpolation.
 
 Check every collection that matters to the application. An empty
 `branches` list alone does not establish that the surfaces are disjoint.
+
+![A cylinder crosses a bounded plane, two curved sheets touch, and two free-form surfaces meet along five branches.](ssx-examples.svg)
+
+*The green traces show a [clipped arc](../examples/ssx/nurbs_nurbs_intersection_6.py),
+a [tangential branch](../examples/ssx/nurbs_nurbs_intersection_10.py)
+and [four loops plus one open arc](../examples/ssx/nurbs_nurbs_intersection_1.py).*
 
 | Result key | How to use it |
 |---|---|
@@ -258,13 +264,18 @@ searching for tangencies off a traced component. A cell-local witness
 also escaped with parameters in the wrong frame. Its extra point missed
 one of the original surfaces by about 48.31 model units.
 
-The supplied nets are rounded. At `0.001` a supported contact spans both
-collapsed edges, length 48.31185. The two `cusp_curve` records describe
-endpoint preimages. At `0.0001` through `1e-8` the solver resolves one
-folded transversal arc, length 59.99642, with a turning point at
-`z = 28.88546928`. The two descriptions have different extents. A caller
-that needs the algebraic branches near the turn should use the tighter
-tolerance.
+![Two views of the same opposed cone patches. At tolerance 0.001 the green trace reaches both tips. At 0.0001 it folds back before reaching the upper tip.](ssx-case14.svg)
+
+*Same camera and scale. The green trace on the right folds back on
+itself. Its two passes nearly coincide in this view.*
+
+The supplied control nets are rounded. On the left, at `atol=0.001`,
+a tangential branch of length 48.31185 connects the two tips. The two
+`cusp_curve` records describe the endpoint preimages. On the right, at
+`atol=0.0001`, the solver resolves a folded transversal arc of length
+59.99642 that turns at `z = 28.88546928`. This shorter spatial extent
+persists down to `atol=1e-8`. Use the tighter tolerance to resolve the
+turn.
 
 ### Other regression cases
 
@@ -298,3 +309,19 @@ ordinary chords on the source surfaces, skipping interpolation across
 periodic jumps. Finite probes cannot prove that every branch was found.
 Very singular charts, extreme weight ratios, unresolved multiplicity or
 exhausted work limits can still produce partial results.
+
+## Bestiary
+
+The [README gallery](nurbs-bestiary.svg) shows the cases in the same
+order as this table. Each view uses the same camera direction and its
+own scale. The green curves come from `nurbs_ssx` at `atol=0.001`.
+The bottom row uses Bézier patches represented as single-span NURBS.
+The two green points in row four come from the line–cylinder CSX example.
+
+| Row | Left | Center left | Center right | Right |
+|---|---|---|---|---|
+| 1 | [SSX · Oblique section](#read-a-branch) | [n1 · Four loops and an arc](../examples/ssx/nurbs_nurbs_intersection_1.py) | [n2 · Eleven branches](../examples/ssx/nurbs_nurbs_intersection_2.py) | [n3 · Four cuts](../examples/ssx/nurbs_nurbs_intersection_3.py) |
+| 2 | [n4 · Crossed cylinders](../examples/ssx/nurbs_nurbs_intersection_4.py) | [n6 · Clipped section](../examples/ssx/nurbs_nurbs_intersection_6.py) | [n7 · Two spheres](../examples/ssx/nurbs_nurbs_intersection_7.py) | [n8 · Tangent junction](../examples/ssx/nurbs_nurbs_intersection_8.py) |
+| 3 | [n9 · Skew cylinders](../examples/ssx/nurbs_nurbs_intersection_9.py) | [n10 · Curve of tangency](../examples/ssx/nurbs_nurbs_intersection_10.py) | [n11 · Inclined section](../examples/ssx/nurbs_nurbs_intersection_11.py) | [n14 · Opposed cones](../examples/ssx/bez_ssx5_case14.py) |
+| 4 | [n19 · Bent tubes](../examples/ssx/case_19.py) | [n18offset · Tangent cones](../examples/ssx/case_18.py#L52) | [tor · Closed loop](../tests/test_nssx5_toroidal_loop.py) | [CSX · Line and cylinder](nurbs_intersections.md#intersect-a-line-with-a-cylinder) |
+| 5 | [b5 · Two arcs](../examples/ssx/bez_ssx5_baseline.py#L66-L78) | [b6 · A loop and an arc](../examples/ssx/bez_ssx5_baseline.py#L80-L100) | [b11 · Interior loop](../examples/ssx/bez_ssx5_baseline.py#L102-L148) | [b15 · Near an edge](../examples/ssx/bez_ssx5_case15.py) |
