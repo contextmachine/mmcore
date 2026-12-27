@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <title>mmcore</title>
+  <rect x="1" y="1" width="46" height="46" rx="11" fill="#101315"/>
+  <g stroke="#edf4f1" stroke-width="1.7">
+    <path d="M5 31 16 10l15 5 12 22-16-5L16 10M5 31l15 6 11-22"/>
+    <path d="M5 31q9-22 26-16M20 37q8-21 23 0" opacity=".7"/>
+  </g>
+  <path d="M8 24q8-6 15 0t17 5" stroke="#52efaa" stroke-width="2.8"/>
+</svg>

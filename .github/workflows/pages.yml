@@ -1,0 +1,56 @@
+name: Publish mmcore documentation
+
+on:
+  push:
+    branches:
+      - codex/github-pages
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mmcore-github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the documentation branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Pandoc
+        env:
+          PANDOC: pandoc-3.8.3-linux-amd64.tar.gz
+          PANDOC_SHA256: c224fab89f827d3623380ecb7c1078c163c769c849a14ac27e8d3bfbb914c9b4
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 "https://github.com/jgm/pandoc/releases/download/3.8.3/$PANDOC" -o "$PANDOC"
+          echo "$PANDOC_SHA256  $PANDOC" | sha256sum --check
+          tar -xzf "$PANDOC" pandoc-3.8.3/bin/pandoc
+          echo "$RUNNER_TEMP/pandoc-3.8.3/bin" >> "$GITHUB_PATH"
+      - name: Build and verify the site
+        run: |
+          node --check pages/assets/site.js
+          node --check pages/assets/viewer.js
+          python3 pages/build.py
+          python3 pages/verify.py
+      - name: Upload the public directory
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/pages
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
