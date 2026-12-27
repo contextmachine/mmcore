@@ -148,7 +148,7 @@ def article(page, body, source=None):
                      PAGES_LIST[idx + 1] if idx + 1 < len(PAGES_LIST) else None)
     if source is None:
         source = (f'{REPO}/blob/tiny/docs/{page.source}' if page.source else
-                  f'{REPO}/blob/codex/github-pages/pages/content/{page.slug}.md')
+                  f'{REPO}/blob/tiny/pages/content/{page.slug}.md')
     source_link = f'<a class="source" href="{source}">{icon("github")} View source {icon("diagonal")}</a>'
     toc = f'<div class="toc-title">On this page</div>{links}' if links else ''
     return shell(page, f'''<div class="handbook">

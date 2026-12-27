@@ -127,7 +127,7 @@ def build(destination):
             continue
         if page.slug == 'api':
             body = reference()
-            source = f'{REPO}/blob/codex/github-pages/pages/reference.py'
+            source = f'{REPO}/blob/tiny/pages/reference.py'
         else:
             body = markdown(source_text(page))
             source = None

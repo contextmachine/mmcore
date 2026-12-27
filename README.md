@@ -11,6 +11,8 @@ Bézier and NURBS geometry, intersect curves and surfaces, and recover the
 parameters of each intersection on the original inputs. The solvers use
 NumPy arrays and compiled Cython, C and C++ kernels.
 
+**[Read the documentation](https://contextmachine.github.io/mmcore/)**
+
 ## A NURBS intersection bestiary
 
 Nineteen pairs of surfaces and one visiting curve. Green marks where they meet.
