@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="104" height="62" viewBox="0 0 104 62" fill="none">
 <title>Line through a cylinder</title>
+<style>@media (prefers-color-scheme:light){.edge{stroke:#202625}.hits{fill:#008359}}</style>
 <path d="M17 13v36a23 8 0 0 0 46 0V13a23 8 0 0 0-46 0" fill="#c1cced" fill-opacity=".09"/>
-<g stroke="#e6edef" stroke-width="1.1"><ellipse cx="40" cy="13" rx="23" ry="8"/><ellipse cx="40" cy="49" rx="23" ry="8"/><path d="M17 13v36m46-36v36M1 43l79-24"/></g>
+<g class="edge" stroke="#e6edef" stroke-width="1.1"><ellipse cx="40" cy="13" rx="23" ry="8"/><ellipse cx="40" cy="49" rx="23" ry="8"/><path d="M17 13v36m46-36v36M1 43l79-24"/></g>
 <path d="M17 31a23 8 0 0 0 46 0 23 8 0 0 0-46 0" stroke="#788086" stroke-width=".8"/>
-<g fill="#4ff5ac"><circle cx="17" cy="38.14" r="3.1"/><circle cx="63" cy="24.16" r="3.1"/></g>
+<g class="hits" fill="#4ff5ac"><circle cx="17" cy="38.14" r="3.1"/><circle cx="63" cy="24.16" r="3.1"/></g>
 </svg>

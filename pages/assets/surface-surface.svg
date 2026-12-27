@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="104" height="62" viewBox="0 0 104 62" fill="none">
 <title>Section of two curved sheets</title>
-<g stroke="#e6edef" fill="#abbfea" fill-opacity=".07" stroke-width="1.1">
+<style>@media (prefers-color-scheme:light){.edge{stroke:#202625}.result{stroke:#008359}}</style>
+<g class="edge" stroke="#e6edef" fill="#abbfea" fill-opacity=".07" stroke-width="1.1">
 <path d="M12 32Q27 3 65 8l17 25Q41 55 31 57Z"/><path d="M3 16Q30 46 71 18L86 42Q53 64 18 42Z"/></g>
 <path d="M20 45Q45 21 73 21M11 30Q44 58 79 30" stroke="#81878c" stroke-width=".8"/>
-<path d="M24.5 28C31 42 57 43 75.5 32" stroke="#4ff5ac" stroke-width="2.1" stroke-linecap="round"/>
+<path class="result" d="M24.5 28C31 42 57 43 75.5 32" stroke="#4ff5ac" stroke-width="2.1" stroke-linecap="round"/>
 </svg>

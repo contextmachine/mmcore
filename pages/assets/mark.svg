@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke-linejoin="round" stroke-linecap="round">
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 220 220" fill="none">
   <title>mmcore</title>
-  <rect x="1" y="1" width="46" height="46" rx="11" fill="#101315"/>
-  <g stroke="#edf4f1" stroke-width="1.7">
-    <path d="M5 31 16 10l15 5 12 22-16-5L16 10M5 31l15 6 11-22"/>
-    <path d="M5 31q9-22 26-16M20 37q8-21 23 0" opacity=".7"/>
+  <rect width="220" height="220" rx="20" fill="#0d0d0d"/>
+  <g transform="translate(15 49) scale(1 1.15)" stroke="#fff" stroke-width="9">
+    <path d="M50 3h61M130 3h45M66 37h29M130 37h29M18 105h13M82 105h13M146 105h13"/>
+    <path d="M35 38l10-25M118 14l4 4M178 13l11 25"/>
+    <path d="M19 72l10-25M51 72l10-25M83 72l10-25M115 72l10-25M147 72l10-25M179 72l10-25"/>
+    <path d="M3 106l10-25M35 106l10-25M67 106l10-25M99 106l10-25M131 106l10-25M163 106l10-25"/>
   </g>
-  <path d="M8 24q8-6 15 0t17 5" stroke="#52efaa" stroke-width="2.8"/>
 </svg>

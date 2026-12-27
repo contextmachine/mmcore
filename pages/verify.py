@@ -105,9 +105,11 @@ def main():
     for key in CASE_NOTES:
         assert f'case-{key}.html' in docs
         assert len(docs[f'case-{key}.html'].ids) > 0
-        assert (OUTPUT / f'assets/cases/{key}.svg').exists()
+        drawing = ET.parse(OUTPUT / f'assets/cases/{key}.svg')
         model = json.loads((OUTPUT / f'assets/models/{key}.json').read_text())
         assert model['case'] == key and model['complete']
+        assert len(drawing.findall('.//{*}circle')) == len(model.get('hits', [])), (key, 'isolated points')
+        assert len(drawing.findall('.//{*}path[@class="result"]')) == len(model.get('branches', [])), (key, 'branches')
     fine = json.loads((OUTPUT / 'assets/models/n14-fine.json').read_text())
     assert fine['atol'] == .0001 and fine['complete']
     urls = {e.text for e in ET.parse(OUTPUT / 'sitemap.xml').findall('.//{*}loc')}

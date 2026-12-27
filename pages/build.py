@@ -27,8 +27,8 @@ def home():
     return f'''<div class="frame landing">
       <section class="hero">
         <div class="intro">
-          <div class="eyebrow"><span class="marker"></span>Documentation <a href="https://pypi.org/project/mmcore/{VERSION}/">v{VERSION}</a></div>
-          <h1>NURBS geometry<br>in Python<span class="dot">.</span></h1>
+          <div class="eyebrow">Documentation <span>/</span> <a href="https://pypi.org/project/mmcore/{VERSION}/">v{VERSION}</a></div>
+          <h1>NURBS geometry<br> in Python</h1>
           <p>Build rational curves and surfaces, find where they intersect, and recover the parameters on both inputs.</p>
           <div class="install"><a class="primary" href="installation.html">Get started {icon("arrow")}</a>
           <div class="terminal"><span aria-hidden="true">$</span><code>pip install mmcore</code><button class="tool" aria-label="Copy install command" data-copy>{icon("copy")}</button></div></div>
@@ -96,7 +96,7 @@ def build(destination):
     models = assets / 'models'
     cases.mkdir(parents=True)
     models.mkdir()
-    for name in ('style.css', 'site.js', 'viewer.js', 'mark.svg', 'curve-curve.svg',
+    for name in ('style.css', 'site.js', 'viewer.js', 'mark.svg', 'wordmark.svg', 'curve-curve.svg',
                  'curve-surface.svg', 'surface-surface.svg'):
         shutil.copyfile(PAGES / 'assets' / name, assets / name)
     for name in ART + DATA:

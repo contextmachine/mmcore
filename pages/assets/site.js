@@ -12,7 +12,7 @@
     const label = mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme';
     theme.title = label;
     theme.setAttribute('aria-label', label);
-    $('meta[name="theme-color"]').content = mode === 'dark' ? '#0e1012' : '#ffffff';
+    $('meta[name="theme-color"]').content = getComputedStyle(html).getPropertyValue('--bg').trim();
   };
   setTheme(html.dataset.theme);
   theme.addEventListener('click', () => {
@@ -144,7 +144,11 @@
   $$('[data-search]').forEach(button => button.addEventListener('click', () => openSearch()));
   query.addEventListener('input', searchNow);
   query.addEventListener('keydown', e => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      search.close();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       showCursor(cursor + (e.key === 'ArrowDown' ? 1 : -1), true);
     } else if (e.key === 'Enter') {

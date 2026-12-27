@@ -67,12 +67,16 @@ def write_drawings(dest):
     for key, c in collection().items():
         x, y = c['idx'] % 4 * 336, c['idx'] // 4 * 295
         group = c['group']
+        # Isolated CSX hits are sibling circles alongside the surface groups.
         art = ''.join(ET.tostring(child, encoding='unicode') for child in group
-                      if child.tag.endswith('}g'))
+                      if child.tag.endswith(('}g', '}circle')))
         image = f'''<svg xmlns="http://www.w3.org/2000/svg" width="336" height="272" viewBox="{x} {y} 336 272">
 <title>{html.escape(c['name'])}</title><style>
-.edge{{stroke:#ebf1f3;stroke-width:1.04}} .iso{{stroke:#808388;stroke-width:.78}}
-.result{{stroke:#00ff80;stroke-width:1.42}}
+.edge{{stroke:#dde0e4;stroke-width:1.04}} .iso{{stroke:#8c929a;stroke-width:.78}}
+.result{{stroke:#4fc49a;stroke-width:1.42}} circle{{fill:#4fc49a}}
+@media (prefers-color-scheme:light){{
+  .edge{{stroke:#202625}} .iso{{stroke:#87918f}} .result{{stroke:#008359}} circle{{fill:#008359}}
+}}
 </style><g fill="none" stroke-linecap="round" stroke-linejoin="round">{art}</g></svg>'''
         (dest / f'{key}.svg').write_text(image, encoding='utf-8')
 

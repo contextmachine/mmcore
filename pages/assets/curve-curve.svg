@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="104" height="62" viewBox="0 0 104 62" fill="none">
 <title>Intersecting circles</title>
-<g stroke="#ebeff0" stroke-width="1.15"><circle cx="27" cy="31" r="23"/><circle cx="55" cy="31" r="23"/></g>
-<g fill="#4ff5ac"><circle cx="41" cy="12.75" r="3.1"/><circle cx="41" cy="49.25" r="3.1"/></g>
+<style>@media (prefers-color-scheme:light){.edge{stroke:#202625}.hits{fill:#008359}}</style>
+<g class="edge" stroke="#ebeff0" stroke-width="1.15"><circle cx="27" cy="31" r="23"/><circle cx="55" cy="31" r="23"/></g>
+<g class="hits" fill="#4ff5ac"><circle cx="41" cy="12.75" r="3.1"/><circle cx="41" cy="49.25" r="3.1"/></g>
 </svg>

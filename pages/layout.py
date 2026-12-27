@@ -34,13 +34,13 @@ def icon(name):
     if name == 'github':
         return GH_MARK
     return (f'<svg class="icon i-{name}" aria-hidden="true" viewBox="0 0 24 24" fill="none" '
-            f'stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">'
+            f'stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">'
             f'<path d="{SHAPES[name]}"/></svg>')
 
 
 def brand():
     return ('<a class="brand" href="index.html" aria-label="mmcore documentation home">'
-            '<img src="assets/mark.svg" width="38" height="38" alt="">mmcore</a>')
+            '<img src="assets/wordmark.svg" width="168" height="27" alt="mmcore"></a>')
 
 
 def nav(page):
@@ -103,7 +103,7 @@ def shell(page, body, *, viewer=False, error=False):
   <meta property="og:description" content="{h(page.description)}">
   <meta property="og:type" content="website">
   <meta property="og:url" content="{canonical}">
-  <meta name="theme-color" content="#0e1012">
+  <meta name="theme-color" content="#1b1b1b">
   <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
   <script>try{{if(localStorage.getItem('mmcore-theme')==='light')document.documentElement.dataset.theme='light'}}catch(e){{}}</script>
   <link rel="stylesheet" href="assets/style.css">
@@ -118,7 +118,7 @@ def shell(page, body, *, viewer=False, error=False):
     <nav class="sidebar" aria-label="All guides">{sidebar(page)}</nav>
   </dialog>
   <dialog id="search" aria-label="Search the documentation">
-    <div class="search-field">{icon("search")}<input type="search" autocomplete="off" placeholder="Search guides, functions and examples" aria-label="Search terms" aria-controls="results" autofocus><button class="tool" data-close aria-label="Close search">{icon("close")}</button></div>
+    <div class="search-field">{icon("search")}<input type="search" autocomplete="off" placeholder="Search mmcore" aria-label="Search terms" aria-controls="results" autofocus><button class="tool" data-close aria-label="Close search">Close</button></div>
     <div class="search-status" role="status"></div><div id="results"></div>
     <div class="search-tips"><span>↑ ↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
   </dialog>

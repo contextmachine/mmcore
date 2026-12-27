@@ -27,6 +27,16 @@ Open [the local preview](http://127.0.0.1:8000/). Use an HTTP server so
 the case viewer and search can load their local JSON files. Regular
 articles, navigation and SVG illustrations also work without JavaScript.
 
+## Customize the site
+
+Pandoc renders the Markdown chapters. The HTML templates live in
+[`layout.py`](layout.py) for the shared layout, [`build.py`](build.py) for
+the home page and [`examples_site.py`](examples_site.py) for the bestiary.
+The [stylesheet](assets/style.css) sets type, spacing and the dark and light
+palettes. The [viewer](assets/viewer.js) reads the same CSS colors for its
+surface edges and intersection traces. The [wordmark](assets/wordmark.svg)
+reproduces the ASCII lettering in the [build banner](../build.py).
+
 ## Update the documentation
 
 Include documentation changes in the same commit or pull request as
