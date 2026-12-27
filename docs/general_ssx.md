@@ -1,25 +1,106 @@
 # General Bézier and NURBS surface intersection
 
-The public entry point remains `mmcore.numeric.intersection.ssx.nurbs_ssx`.
-The solver accepts either surface representation described in
-[the architecture guide](ARCHITECTURE.md). It returns synchronized 3D and
-four-parameter polylines, points, singularities and overlap regions.
-`atol` is a distance in model units. Check `complete` and
-`status["reasons"]` before using the topology.
-See [NURBS intersection and knot contacts](nurbs_intersections.md) for
-span selection, assembly and the treatment of internal knots.
+`nurbs_ssx(first, second, atol=1e-3)` intersects two bounded NURBS surfaces.
+It accepts [named tuples and native surfaces](ARCHITECTURE.md#nurbs-representations).
+The tolerance is a distance in model units. Results include positions in
+space and parameters on both surfaces in their original knot domains.
 
-The same algorithm handles the two rational patches in case 14 and
-free-form patches. There is no cone recognizer in the solver.
+## Read a branch
+
+![One closed elliptical section, its two seam endpoints on the cylinder and its closed parameter loop on the plane.](ssx-section.svg)
+
+The [README example](../README.md#slice-a-cylinder) cuts a cylinder along
+`z = x/2`. The spatial curve is an ellipse. In the plane's parameters it
+looks circular because `u` and `v` scale the horizontal coordinates `x` and
+`y` equally. In the cylinder's parameters the curve runs from one edge of
+the parameter rectangle to the other.
+
+The following check evaluates both surfaces at every returned vertex.
+
+```python
+import numpy as np
+from mmcore.construction import cylinder_surface, nurbs_surface
+from mmcore.numeric.intersection.ssx import nurbs_ssx
+from mmcore.nurbs._nurbs_eval import evaluate_nurbs_surface
+
+wall = cylinder_surface(radius=1.0, height=2.0, origin=(0.0, 0.0, -1.0))
+side = (-1.5, 1.5)
+plane = nurbs_surface([[[x, y, 0.5 * x] for y in side] for x in side])
+tol = 1e-3
+result = nurbs_ssx(wall, plane, atol=tol)
+if not result["complete"]:
+    raise RuntimeError(result["status"])
+
+branch, = result["branches"]
+assert branch.closed and branch.kind == "transversal"
+stuv, xyz = branch.curve
+for surface, params in ((wall, stuv[:, :2]), (plane, stuv[:, 2:])):
+    points = [evaluate_nurbs_surface(surface, a, b, d_order=0)["S"] for a, b in params]
+    assert np.max(np.linalg.norm(points - xyz, axis=1)) <= tol
+```
+
+`branch.curve` holds two synchronized arrays, `stuv` of shape `(N, 4)` and
+`xyz` of shape `(N, 3)`. The solver returns sampled polylines. The fields
+`curve_xyz`, `curve_st` and `curve_uv` remain `None`. If a downstream
+operation needs fitted splines, fit them separately and check the fit
+against both sources.
+
+**At the diamond**, `(s, t) = (0, 0.75)` and `(1, 0.75)` both map to
+`(1, 0, 0.5)`. On the plane that point has `(u, v) = (5/6, 0.5)`.
+Keep the paired rows. Interpolating directly from `s = 1` to `s = 0`
+would send the path around the cylinder. Split the parameter trace at
+the seam or unwrap that coordinate before interpolation.
+
+## Identify the result
+
+Check every collection that matters to the application. An empty
+`branches` list alone does not establish that the surfaces are disjoint.
+
+| Result key | How to use it |
+|---|---|
+| `branches` | Read `kind`, `closed` and `curve` on each branch. Kinds include `transversal`, `tangential` and `overlap`. |
+| `points` | Isolated point records carry `xyz` and `stuv`. |
+| `singularities` | Inspect `kind` and `branch_links`. Each link addresses a branch and a vertex on it. A singularity can lie on a branch or be isolated. |
+| `overlap_regions` | Each region has paired `uv1_loops` and `uv2_loops`, an interior sample, normal agreement and boundary references into `branches`. |
+| `complete`, `status` | A complete search has no reasons left in `status["reasons"]`. `status["work"]` reports counts and limits. |
+
+A branch marked `overlap` can be a curve on a knot line where the
+neighboring pairs reported the same boundary intersection. The surfaces
+can cross there. Use `overlap_regions` to find two-dimensional coincidence.
+For each region, `boundary` contains loops of `(branch_index, reversed)`
+pairs. The outer loop comes first. If you need a particular winding for a
+trim, check it in the chosen parameter domain.
+
+## Work limits
+
+`complete=False` means some part of the result remains unresolved. The
+solver returns the geometry assembled so far. Inspect the reason before
+choosing a retry.
+
+| Reason in `status["reasons"]` | What to inspect |
+|---|---|
+| `work_budget` | Compare `cells_processed` and `csx_calls` with `max_cells` and `max_csx_calls`. A nested CSX query can also exhaust its own allowance. |
+| `output_cap` or `postprocess_cap` | Inspect `max_output_items` or `max_postprocess_work` and the corresponding usage. |
+| `depth_limit` | Check the subdivision limit `max_depth`. |
+| `unresolved_multiplicity`, `parameter_fiber`, `trace_unverified` or `parameter_representation` | Inspect the local geometry and parameterization. More cells alone may leave the ambiguity unresolved. |
+
+Explicit cell, CSX call and output limits apply to the whole NURBS query.
+Their defaults scale with the number of candidate patch pairs. Nested
+calls also accept `csx_max_cells`, `boundary_csx_max_cells`,
+`csx_max_results` and `csx_max_depth` through the adapter. See
+[work accounting](../mmcore/numeric/_work_budget.py) for the reason codes
+and [NURBS assembly](nurbs_intersections.md) for shared span selection.
 
 ## Measurements
 
-These are local measurements on Apple M4 Max, CPython 3.14.6 and NumPy
-2.5.0 with one BLAS thread, `atol=0.001`, default work limits and the
-same control arrays on both revisions. The starting revision was
-`be50cf9`, which includes the hybrid CSX implementation. Timings cover
-the public solve, including NURBS decomposition and assembly where
-applicable. Input loading and verification run outside the timer.
+For 0.63.0 see the [dated release comparison](nurbs_intersections.md#performance)
+using only tracked inputs. The following **historical comparison** was
+recorded on 2026-12-20 with the [general SSX changes](https://github.com/contextmachine/mmcore/commit/a7334a06939661cfb6862bf6390a688c9aa6b0b3).
+It starts at `be50cf9` (0.60.1), which already includes hybrid CSX. The
+two builds used the same control arrays, an Apple M4 Max, CPython 3.14.6,
+NumPy 2.5.0, one BLAS thread, `atol=0.001` and default work limits.
+Times include NURBS decomposition and assembly where applicable.
+Input loading and verification ran outside the timer.
 
 Across the **16 NURBS pairs that already completed**, the sum of per-input
 medians fell from 22.136 s to 0.885 s. The median individual speedup was
@@ -64,7 +145,7 @@ distance between the two source evaluations was `8.52e-4` or less.
 Parameter jumps between copies of the same periodic seam are excluded
 from interpolation. Both seam vertices are still checked.
 
-## What changed
+## How the solver chooses a method
 
 ### Regular patch pairs
 
@@ -166,6 +247,11 @@ planes and lifted parameter graphs bound possible unreported geometry.
 The [CSX engine](bezier_csx.md) can still accelerate the remaining
 boundary and internal queries. Unresolved incidences keep a partial status.
 
+### Case 14 at two tolerances
+
+The same general solver handles these rational patches and free-form
+surfaces. Case 14 does not dispatch to a cone recognizer.
+
 Case 14 previously spent 80.05 s in 12 nested CSX calls in a 103.20 s
 profile, including 66.35 s on one internal cut. Another 22.95 s went into
 searching for tangencies off a traced component. A cell-local witness
@@ -180,6 +266,8 @@ folded transversal arc, length 59.99642, with a turning point at
 that needs the algebraic branches near the turn should use the tighter
 tolerance.
 
+### Other regression cases
+
 Case 10 now keeps its terminal arc. Case 19 keeps a patch crossing shorter
 than the modeling tolerance. Case 18 had two assignments to `s2`. The
 original effective pair stays unchanged and the shadowed surface is
@@ -188,26 +276,25 @@ parameter-space rim pieces, including the collapsed boundary and seam.
 
 ## Reproduction and limits
 
-Run these commands from the repository root with the project environment.
-Rebuild the extensions after updating an existing checkout.
+Run the [benchmark](../examples/ssx/benchmark_general_ssx.py) from a
+[built checkout](ARCHITECTURE.md#build-and-test). For a quick comparison
+of a tangential branch, an overlap region and a closed loop, use the
+first command. The second runs the full matrix and writes a JSON report.
 
 ```sh
-export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-python build.py
+python -m examples.ssx.benchmark_general_ssx n14 n18 n19 --check
 python -m examples.ssx.benchmark_general_ssx --include-singular --warmup 1 --repeats 5 --check --output ssx.json
-python -m examples.csx.benchmark_bezier_csx --repeats 5 --ssx
 python -m pytest -q tests/test_ssx_general.py tests/test_ssx_bernstein_kernels.py tests/test_nurbs_surface_extraction.py
 ```
 
-The [benchmark](../examples/ssx/benchmark_general_ssx.py) also accepts
-individual case names and a trusted fixture directory via `--fixtures`.
-NURBS pickles 1, 2, 4, 7 and 9 were local to the measurement checkout.
-A clean checkout skips these and records their names. Explicitly requesting
-a missing input fails. The other 51 cases come from tracked sources.
+A clean checkout supplies 51 inputs. The other five cases require local
+NURBS pickles 1, 2, 4, 7 and 9. Use `--fixtures` only with a trusted
+directory. The default run records missing fixtures in `skipped`.
+Explicitly requesting a missing case fails.
 
-`--check` checks completion, reported data and analytical reference curves
-where available. A finite sample audit cannot establish absence of
-missing branches on arbitrary surfaces. The public status remains
-numerical. Very singular charts, extreme weight ratios, unresolved
-multiplicity or exhausted shared budgets can still produce a partial
-answer. Look for its stated reason before relying on the result.
+`--check` tests completion, reported geometry and analytic references
+where available. It evaluates vertices and three interior points of
+ordinary chords on the source surfaces, skipping interpolation across
+periodic jumps. Finite probes cannot prove that every branch was found.
+Very singular charts, extreme weight ratios, unresolved multiplicity or
+exhausted work limits can still produce partial results.

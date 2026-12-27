@@ -1,11 +1,111 @@
-# NURBS intersection and knot contacts
+# NURBS intersections
 
-The NURBS adapters decompose the inputs into bounded Bézier pieces, solve the
-candidate pairs and assemble their results in the original knot domains.
-The public calls are `nurbs_csx(curve, surface, tol=...)` and
-`nurbs_ssx(first, second, atol=...)`. Check the returned completion flag
-before relying on the complete topology. Rebuild the native extensions with
-`python build.py` after updating a source checkout.
+Use the NURBS functions when you need parameters in the knot domains of
+the original curves or surfaces. Each adapter extracts Bézier pieces,
+solves candidate pairs and maps the results back before assembly. You do
+not need to split the inputs or normalize their knots.
+
+| Function | Distance keyword | Where to check completion |
+|---|---|---|
+| [`nurbs_ccx`](ccx_v4_algorithm.md) | `tol` | Third return value, `status["complete"]` |
+| [`nurbs_csx`](#intersect-a-line-with-a-cylinder) | `tol` | Third return value, `status["complete"]` |
+| [`nurbs_ssx`](general_ssx.md) | `atol` | `result["complete"]`, then `result["status"]["reasons"]` |
+
+All three default to `0.001` in model units. A solver can reach its work
+limit with some intersections still unexamined. Keep partial results
+separate from complete ones, especially when testing for an empty set.
+
+## Intersect a line with a cylinder
+
+The segment runs from `x = -2` to `x = 2` at `y = 0.5` and `z = 0`.
+Giving it the parameter interval `[0, 4]` makes `t = x + 2`. On a
+unit cylinder the two intersections satisfy `x² + 0.5² = 1`.
+
+```python
+import numpy as np
+from mmcore.construction import cylinder_surface, nurbs_curve
+from mmcore.numeric.intersection.csx import nurbs_csx
+
+line = nurbs_curve([[-2.0, 0.5, 0.0], [2.0, 0.5, 0.0]], interval=(0.0, 4.0))
+wall = cylinder_surface(radius=1.0, height=2.0, origin=(0.0, 0.0, -1.0))
+hits, spans, status = nurbs_csx(line, wall, tol=1e-6)
+if not status["complete"]:
+    raise RuntimeError(status)
+
+parameters = sorted(hit["t"] for hit in hits or [])
+print(np.round(parameters, 6))
+np.testing.assert_allclose(parameters, [2 - np.sqrt(0.75), 2 + np.sqrt(0.75)])
+assert spans is None and not status["parameter_fibers"]
+```
+
+The result is `[1.133975 2.866025]`. Both parameters exceed 1 because
+they refer to the **original line**, even though every local Bézier solve
+takes place on a unit interval.
+
+### Read the records
+
+- **Isolated events** are dictionaries with `t` on the curve, `u` and `v`
+  on the surface, and `point` in space. One curve parameter can have several
+  surface parameter pairs. A touch can be a single event.
+- **Overlaps** pair `t_range`, `u_range` and `v_range`. Read
+  `(t_range[i], u_range[i], v_range[i])` for endpoint `i`. A surface
+  parameter can decrease. Sorting the three ranges independently would
+  change which endpoints correspond. The endpoints alone do not describe
+  the interior UV path.
+- **Parameter fibers** appear in `status["parameter_fibers"]`. For
+  example, every value of one surface parameter can map to the same point
+  on a collapsed edge. Check this list even when both other results are
+  `None`.
+
+In [overlap example 5](../examples/csx/overlap_nurbs_intersection_5.py),
+the first span ends and the second begins at `t = 65.51258758`. The two
+UV pairs are approximately `(177.72, 0)` and `(0, 67.97)`. Joining solely
+by the curve parameter would discard that change of surface coordinates.
+
+`nurbs_csx` returns a list of dictionaries or `None` for each of the
+first two values. [`nurbs_ccx`](ccx_v4_algorithm.md) returns structured
+NumPy arrays or `None` instead. With either call, `return_status=False`
+requests the older two-value return and raises `RuntimeError` on incomplete
+output. CSX also raises in this mode if a parameter fiber would be lost.
+
+### Tolerance and limits
+
+The default modeling mode can accept a contact within the requested
+distance. It does not report every parameter inside that distance band.
+For CCX or CSX, `tolerance_tier=False` asks for the equality search
+without tolerance-only contacts. Check completion in this mode too.
+The [Bézier CSX guide](bezier_csx.md#reading-the-result) gives a near-tangent
+example where the distinction matters.
+
+| CCX and CSX diagnostic | How to use it |
+|---|---|
+| `cells_processed`, `max_cells` | Compare charged work with the shared cell allowance. |
+| `results_processed`, `max_results` | Count local records before assembly. Several can contribute to one returned event. |
+| `budget_exhausted`, `boundary_topology_complete` | Distinguish a work stop from unresolved topology. Check `complete` first because other diagnostics can also mark the answer partial. |
+| `unrepresentable_parameters`, when present | Inspect the local solutions and span bounds when mapping to floating-point knot parameters loses information. |
+
+An explicit `max_cells` or `max_results` applies across all candidate
+pairs. The default cell allowance scales with the candidate count.
+`max_depth` limits subdivision within a piece. The SSX adapter has
+[separate limits for nested CSX calls and assembly](general_ssx.md#work-limits).
+
+## Input conventions
+
+Use the constructors in `mmcore.construction` for generated knots.
+For existing CAD data, `NURBSCurveTuple` takes `(order, knot,
+control_points, weights)` and `NURBSSurfaceTuple` takes `(order_u, order_v,
+knot_u, knot_v, control_points, weights)`. Both are available from the
+same module. Order is degree plus one. The native classes are accepted
+as well. See the [representation table](ARCHITECTURE.md#nurbs-representations).
+
+For a spatial curve, use Cartesian controls of shape `(n, 3)` and separate
+weights of shape `(n,)`. For a surface, use `(nu, nv, 3)` and `(nu, nv)`
+with the first axis varying in `u`. Use finite controls and strictly
+positive weights. Unit weights give a polynomial spline. The
+[direct rational Bézier API](bezier_csx.md) instead takes homogeneous
+coordinates `(w*x, w*y, w*z, w)`. Passing `rational=True` to the
+`nurbs_curve` or `nurbs_surface` construction helper also selects
+homogeneous input, which the helper converts to the tuple representation.
 
 ## Work shared across spans
 
@@ -14,12 +114,11 @@ Only active, nonempty intervals participate. For a varying weight, extraction
 acts on weighted coordinates and weights together. Repeatedly splitting the
 remaining tail of a long curve would copy progressively shorter control nets.
 
-[Candidate selection](../mmcore/numeric/intersection/_span_pairs.py) tests
-inclusive, tolerance-expanded control boxes. Small products use a bounded
-Boolean matrix. Larger products use the BVH. Both return span pairs in
-lexicographic order. A limited CSX query can therefore visit a different
-subset than in earlier BVH traversal order. Work limits still apply to the
-entire call.
+For CSX and SSX, [candidate selection](../mmcore/numeric/intersection/_span_pairs.py)
+tests inclusive, tolerance-expanded control boxes. Small products use a
+Boolean matrix. Larger products use a bounding volume hierarchy (BVH).
+Both return span pairs in lexicographic order. CCX uses a BVH for its curve pairs.
+Explicit work limits apply to the entire call.
 
 The CSX overlap join uses a local bound on speed in the original parameter
 domain. Each derivative control difference is divided by its knot width.
@@ -40,6 +139,33 @@ Consider a quadratic with signed height
 $4((t-1/2)^2-g^2)$ above a plane. Its two crossings occur at $1/2-g$ and
 $1/2+g$. If $4g^2$ lies below the distance tolerance, a knot at $1/2$ can
 make the local solvers report a third witness at the shared boundary.
+
+Here the midpoint is only `1.6e-7` below the plane. Inserting a knot at
+the midpoint leaves the same two crossings and no overlap.
+
+```python
+import numpy as np
+from mmcore.construction import nurbs_curve, nurbs_surface
+from mmcore.numeric.intersection.csx import nurbs_csx
+from mmcore.nurbs._nurbs_knots import insert_knot_curve
+
+gap = 2e-4
+d = 4 * gap**2
+curve = nurbs_curve([[0.125, 0.63, 1 - d], [0.5, 0.63, -1 - d], [0.875, 0.63, 1 - d]])
+plane = nurbs_surface([[[x, y, 0.0] for y in (0.0, 1.0)] for x in (0.0, 1.0)])
+
+for source in (curve, insert_knot_curve(curve, 0.5)):
+    hits, spans, status = nurbs_csx(source, plane, tol=1e-6)
+    assert status["complete"] and spans is None
+    ts = sorted(hit["t"] for hit in hits)
+    np.testing.assert_allclose(ts, [0.5 - gap, 0.5 + gap], rtol=0, atol=1e-9)
+```
+
+The [regression cases](../tests/test_nurbs_knot_contacts.py) also exercise
+the converse. A true third crossing at a knot or an independent minimum
+separated by a ridge must survive assembly.
+
+### When a knot witness can be removed
 
 [Contact assembly](../mmcore/numeric/intersection/csx/_knot_contacts.py)
 keeps the equation roots. To retire a positive-distance knot witness it
@@ -96,14 +222,78 @@ marching steps. Singular steps and boundary exits retain the general path.
 For a four-parameter de Casteljau split, grouping the untouched dimensions
 into two indices allows the existing native splitter to handle the fibers.
 
-## Verification
+## Performance
 
-Run the [CSX replay](bezier_csx.md) and [general SSX benchmark](general_ssx.md)
-from a built checkout. The targeted regression suites cover knot scaling,
-true and artificial contacts, native buffer checks and source geometry.
+These measurements compare clean native builds of
+[0.61.0](https://github.com/contextmachine/mmcore/commit/ea67fdbfe77a6ebbc699ac47d8fd5e1691f2cef7),
+[0.62.0](https://github.com/contextmachine/mmcore/commit/7d38a4f68a107d4081595d80d50312b4bcfdeb0c)
+and [0.63.0](https://github.com/contextmachine/mmcore/commit/d0b3339e5de1cab44cfacdd555e6382b3bdadce1)
+on 2026-12-27. The machine was an Apple M4 Max running macOS 26.6.1,
+CPython 3.14.6, NumPy 2.5.0, SciPy 1.18.0 and Cython 3.2.8 with one
+BLAS thread. All times are in milliseconds. The
+[measurement data](intersection_benchmarks.json) include timings per run,
+input hashes, contact parameters and the surface checks.
+
+| Workload | 0.61.0 | 0.62.0 | 0.63.0 | Result |
+|---|---:|---:|---:|---|
+| [CSX 4](../examples/csx/overlap_nurbs_intersection_4.py), `tol=0.001` | 4,700.7 | 268.9 | 103.1 | One joined overlap |
+| [CSX 5](../examples/csx/overlap_nurbs_intersection_5.py), `tol=0.01` | 694.9 | 533.6 | 201.2 | Two overlaps |
+| [Bézier CSX replay](bezier_csx.md#reproducing-the-comparison), 304 queries | 28.61 | 26.53 | 18.48 | Seven batches, target reuse enabled |
+| SSX `n14` | 11.67 | 11.48 | 10.77 | One tangential branch |
+| SSX `n18` | 78.66 | 78.13 | 14.82 | One overlap region |
+| SSX `n19` | 247.49 | 244.54 | 156.74 | One closed branch |
+| General SSX, all 51 tracked cases | 1,788.7 | 1,691.0 | 1,162.5 | All 51 complete on each release |
+
+**CSX examples.** Each time is the median of six fresh processes using the
+timer around `nurbs_csx` in the script. The run order covered all six
+permutations of the three versions. Imports, printing and the viewer
+are outside the timer. Separate validation runs found no isolated points
+or parameter fibers. The endpoint triples agreed across releases within
+`1.5e-14` in knot coordinates. Evaluating the original rational splines
+independently with SciPy gave a maximum endpoint gap below `7.2e-9`
+in model units.
+
+**Bézier replay.** The time is the sum of the seven per-batch medians
+over five runs in `cached` mode. The frozen inputs include the tolerance
+and work allowances for each call.
+
+**SSX.** For each input the benchmark used `atol=0.001`, one warmup and
+five timed solves. The total is the sum of the per-input medians.
+Input hashes, branch kinds and closure flags, point counts, singularity
+kinds and region counts agreed across all three builds. For 0.63.0 the
+largest sampled gap between the two source evaluations was below
+`8.34e-4`. These checks cover reported geometry and selected analytic
+references. They cannot rule out every missing component.
+
+The [earlier general SSX comparison](general_ssx.md#measurements) includes
+five additional local fixtures and an older starting revision. Its totals
+use a different set of inputs.
+
+### Reproduce the runs
+
+Use a [built checkout](ARCHITECTURE.md#build-and-test) with the project
+environment active. The two example scripts import `rich` for printing.
+Run the following commands at the repository root for each revision.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+python -m examples.csx.overlap_nurbs_intersection_4
+python -m examples.csx.overlap_nurbs_intersection_5
+python -m examples.csx.benchmark_bezier_csx --repeats 5 --ssx
+python -m examples.ssx.benchmark_general_ssx --include-singular --warmup 1 --repeats 5 --check --output ssx.json
+```
+
+For the two standalone scripts repeat each command six times. The benchmark
+drivers handle their own repeats. For the 51-case comparison use only
+tracked fixtures. The SSX report lists `n1`, `n2`, `n4`, `n7` and `n9`
+as skipped in a clean checkout. Use `--fixtures` with a trusted directory
+of pickle files to change the available set.
+
+The [adapter](../tests/test_nurbs_intersection_adapters.py),
+[knot contact](../tests/test_nurbs_knot_contacts.py) and
+[native kernel](../tests/test_nurbs_intersection_kernels.py) tests cover
+knot scaling, separate minima, paired parameters and source geometry.
 
 ```sh
 python -m pytest -q tests/test_nurbs_intersection_adapters.py tests/test_nurbs_knot_contacts.py tests/test_nurbs_intersection_kernels.py
-python -m examples.csx.benchmark_bezier_csx --repeats 5 --ssx
-python -m examples.ssx.benchmark_general_ssx --include-singular --check
 ```

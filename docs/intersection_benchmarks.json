@@ -1,0 +1,1140 @@
+{
+  "date": "2026-12-27",
+  "platform": "Apple M4 Max, macOS 26.6.1, arm64",
+  "python": "CPython 3.14.6",
+  "numpy": "2.5.0",
+  "scipy": "1.18.0",
+  "cython": "3.2.8",
+  "threads": {"VECLIB_MAXIMUM_THREADS": 1, "OMP_NUM_THREADS": 1, "OPENBLAS_NUM_THREADS": 1, "MKL_NUM_THREADS": 1},
+  "commits": {
+    "0.61.0": "ea67fdbfe77a6ebbc699ac47d8fd5e1691f2cef7",
+    "0.62.0": "7d38a4f68a107d4081595d80d50312b4bcfdeb0c",
+    "0.63.0": "d0b3339e5de1cab44cfacdd555e6382b3bdadce1"
+  },
+  "nurbs_csx": {
+    "examples/csx/overlap_nurbs_intersection_4.py": {
+      "script_sha256": "f37da5129cefb247bf33859c17aac2518b17d35a81f39751d47edc6b783f4676",
+      "tol": 0.001,
+      "complete": true,
+      "isolated": 0,
+      "overlaps": 1,
+      "parameter_fibers": 0,
+      "0.61.0": {
+        "solve_ms": [4663.768053, 4713.484049, 4649.307013, 5194.638014, 4880.86009, 4687.97493],
+        "endpoint_tuv": [[91.83300275, 0.0, 95.18061972127082], [206.24102425, 0.0, 213.75919236571457]],
+        "endpoint_gaps": [7.187203154703608e-09, 5.321001193125191e-10],
+        "cells_processed": 8675
+      },
+      "0.62.0": {
+        "solve_ms": [268.654108, 268.76688, 269.413233, 269.093037, 270.844936, 267.248869],
+        "endpoint_tuv": [[91.83300275, 0.0, 95.18061972127082], [206.24102425, 0.0, 213.75919236571457]],
+        "endpoint_gaps": [7.187203154703608e-09, 5.321001193125191e-10],
+        "cells_processed": 1823
+      },
+      "0.63.0": {
+        "solve_ms": [99.760056, 101.89414, 103.65963, 104.036093, 104.974985, 102.555037],
+        "endpoint_tuv": [[91.83300275, 0.0, 95.18061972127082], [206.24102425, 0.0, 213.75919236571457]],
+        "endpoint_gaps": [7.187203154703608e-09, 5.321001193125191e-10],
+        "cells_processed": 1823
+      }
+    },
+    "examples/csx/overlap_nurbs_intersection_5.py": {
+      "script_sha256": "457047d4a000db2eb3e586cf73bcbe3fcbb6756c0347c30f8e40bd184022044a",
+      "tol": 0.01,
+      "complete": true,
+      "isolated": 0,
+      "overlaps": 2,
+      "parameter_fibers": 0,
+      "0.61.0": {
+        "solve_ms": [664.466143, 695.33205, 689.887047, 694.500923, 700.237036, 696.558952],
+        "endpoint_tuv": [[0.0, 113.81248170158486, 14.929996243225604], [65.51258758, 177.71531753, 1.5764527783162073e-26], [65.51258758, 6.145076336816535e-15, 67.97249355999305], [135.18851873, 68.71040392714707, 57.53624626613037]],
+        "endpoint_gaps": [4.7198854408126846e-09, 1.4193061550161467e-26, 6.256399297105321e-12, 2.4503063593122038e-09],
+        "cells_processed": 8937
+      },
+      "0.62.0": {
+        "solve_ms": [532.482862, 529.428959, 528.440714, 534.740925, 544.236898, 554.969788],
+        "endpoint_tuv": [[0.0, 113.81248170158486, 14.929996243225604], [65.51258758, 177.71531753, 1.5764527783162073e-26], [65.51258758, 6.145076336816535e-15, 67.97249355999305], [135.18851873, 68.71040392714707, 57.53624626613037]],
+        "endpoint_gaps": [4.7198854408126846e-09, 1.4193061550161467e-26, 6.256399297105321e-12, 2.4503063593122038e-09],
+        "cells_processed": 8725
+      },
+      "0.63.0": {
+        "solve_ms": [194.918871, 194.105864, 203.959942, 203.54104, 202.087879, 200.299978],
+        "endpoint_tuv": [[0.0, 113.81248170158486, 14.929996243225604], [65.51258758, 177.71531753, 1.5657286097562333e-26], [65.51258758, 3.3061418855888666e-16, 67.97249355999305], [135.18851873, 68.71040392714708, 57.53624626613037]],
+        "endpoint_gaps": [4.7198854408126846e-09, 1.4096510111044722e-26, 6.256395262267405e-12, 2.450311195476795e-09],
+        "cells_processed": 8719
+      }
+    }
+  },
+  "bezier_csx": {
+    "replay": "examples/csx/bez_csx_replay.jsonl",
+    "sha256": "c1e6c65d99fb6c48857a82015d54297ff382c0373f6f367ba7831d8d05d098f0",
+    "queries": 304,
+    "0.61.0": {
+      "cached_batch_ms": {
+        "case5": [1.119043, 0.973583, 1.1957499999999999, 0.9922909999999999, 1.041544],
+        "case6": [4.199504, 4.322833999999999, 4.7072519999999995, 3.965836, 4.051253],
+        "case7": [1.916999, 1.781083, 1.76454, 1.602247, 1.5653789999999999],
+        "case8": [0.672584, 0.703127, 0.67508, 0.661918, 0.7125819999999999],
+        "case9": [0.597708, 0.576541, 0.578167, 0.606293, 0.5795859999999999],
+        "case10": [3.0646269999999998, 2.773411, 2.808505, 2.8312489999999997, 2.803047],
+        "case11": [18.227618999999997, 17.429627, 17.761546999999997, 17.183963, 17.544082999999997]
+      },
+      "largest_parameter_change_all_modes": 1.4133139103478243e-13
+    },
+    "0.62.0": {
+      "cached_batch_ms": {
+        "case5": [1.15946, 1.048792, 0.969584, 1.069169, 0.986123],
+        "case6": [4.189044, 3.98188, 4.068045, 4.0075389999999995, 4.2552509999999995],
+        "case7": [1.590084, 1.556497, 1.549752, 1.6379569999999999, 1.633206],
+        "case8": [0.672169, 0.653498, 0.642918, 0.643126, 0.6819609999999999],
+        "case9": [0.595917, 0.609709, 0.5892919999999999, 0.572958, 0.5777089999999999],
+        "case10": [2.779832, 2.771503, 2.642413, 2.8533709999999997, 2.900587],
+        "case11": [23.595005, 15.800546, 15.809832, 15.324292999999999, 15.216006]
+      },
+      "largest_parameter_change_all_modes": 3.667111059257877e-11
+    },
+    "0.63.0": {
+      "cached_batch_ms": {
+        "case5": [1.092334, 1.1063349999999998, 1.001248, 1.094128, 0.977417],
+        "case6": [4.118253999999999, 4.000954, 4.086963, 3.869452, 4.000671],
+        "case7": [1.692751, 1.593211, 1.578875, 1.600749, 1.569126],
+        "case8": [0.685545, 0.683416, 0.773581, 0.702793, 0.6846639999999999],
+        "case9": [0.592998, 0.581459, 0.566959, 0.566792, 0.620544],
+        "case10": [2.716961, 2.810872, 2.67479, 2.673874, 2.6296239999999997],
+        "case11": [15.683831999999999, 7.6405009999999995, 7.8515429999999995, 7.832789999999999, 8.618039999999999]
+      },
+      "largest_parameter_change_all_modes": 3.667111059257877e-11
+    }
+  },
+  "general_ssx": {
+    "atol": 0.001,
+    "warmup": 1,
+    "skipped": ["n1", "n2", "n4", "n7", "n9"],
+    "cases": {
+      "b1": {
+        "input_sha256": "99866def43cb4cdb90353a02a307b76b127e729d659529f66c9e9ac82f433141",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [0.778667, 0.605291, 0.762958, 0.604833, 0.545792], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [0.640959, 0.556417, 0.525875, 0.526792, 0.525917], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [0.633166, 0.547625, 0.521958, 0.52675, 0.536584], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 2,
+          "chord_probes": 3,
+          "max_vertex_error": 1.2560739669470201e-15,
+          "max_chord_error": 1.538370149106851e-15,
+          "max_pair_gap": 1.538370149106851e-15,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b2": {
+        "input_sha256": "0d5ad619ec7d3babc8659f1efb98bfd2a7d847289d59495a1a5c5da5e456dda7",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [4.572209, 4.474833, 4.155375, 4.079042, 3.892667], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [4.925333, 3.851375, 3.963542, 3.931125, 3.553916], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [2.53875, 2.433458, 2.752792, 2.379, 2.61525], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 49,
+          "chord_probes": 144,
+          "max_vertex_error": 9.325873406851315e-15,
+          "max_chord_error": 0.0005854272399319349,
+          "max_pair_gap": 0.0005854272399314908,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b3": {
+        "input_sha256": "cfa501ffbbd5eab7dc7ef374181fe816339ab0e29bc6b19a2bfab324517ed3b0",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [6.8025, 6.486625, 6.707792, 6.806333, 6.657583], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [6.731708, 6.780333, 6.908291, 6.675417, 6.476125], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [6.424875, 6.398, 6.513792, 6.375292, 6.284417], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 129,
+          "chord_probes": 384,
+          "max_vertex_error": 0.0,
+          "max_chord_error": 0.0002288818359375,
+          "max_pair_gap": 0.0,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b4": {
+        "input_sha256": "bdd265502faedd14a16bd5023ea5acaeefda7375aac66e81dc7324934e085ddd",
+        "complete": true,
+        "branches": ["overlap open", "overlap open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [65.721084, 64.658583, 61.485125, 60.714417, 69.49625], "csx_calls": 8},
+        "0.62.0": {"solve_ms": [40.706875, 41.096375, 41.628542, 42.968542, 41.351792], "csx_calls": 8},
+        "0.63.0": {"solve_ms": [31.7695, 32.398625, 32.214291, 32.30475, 31.660541], "csx_calls": 8},
+        "checks_0.63.0": {
+          "vertices": 5,
+          "chord_probes": 6,
+          "max_vertex_error": 7.105427357601002e-15,
+          "max_chord_error": 1.4210854715202004e-14,
+          "max_pair_gap": 1.4210854715202004e-14,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b5": {
+        "input_sha256": "0cc041b07dbccb304e9a3d763bf00b2c2307c1104ebc5a46c5c6eb32ffab9c2f",
+        "complete": true,
+        "branches": ["transversal open", "transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [15.229584, 15.155875, 16.597833, 16.830959, 15.8885], "csx_calls": 5},
+        "0.62.0": {"solve_ms": [14.306166, 14.600917, 14.904334, 13.860041, 14.685833], "csx_calls": 5},
+        "0.63.0": {"solve_ms": [7.97575, 8.216667, 8.5655, 8.453625, 7.864834], "csx_calls": 5},
+        "checks_0.63.0": {
+          "vertices": 133,
+          "chord_probes": 393,
+          "max_vertex_error": 2.893063117941766e-14,
+          "max_chord_error": 0.0008396020886250193,
+          "max_pair_gap": 0.0008165841256497005,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b6": {
+        "input_sha256": "004d3bce76fe40b18988a04c800b5bf1cdbe28042858b65f89de48d5eadacff0",
+        "complete": true,
+        "branches": ["transversal closed", "transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [106.864, 102.08375, 101.71925, 101.07325, 100.779416], "csx_calls": 48},
+        "0.62.0": {"solve_ms": [98.830875, 98.956833, 100.643041, 98.591042, 99.098334], "csx_calls": 48},
+        "0.63.0": {"solve_ms": [47.788, 46.776458, 47.384, 47.065, 46.561833], "csx_calls": 48},
+        "checks_0.63.0": {
+          "vertices": 348,
+          "chord_probes": 1038,
+          "max_vertex_error": 6.257719659362429e-13,
+          "max_chord_error": 0.0006887853857962164,
+          "max_pair_gap": 0.0006335021270405388,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b7": {
+        "input_sha256": "499c6368d02660facdd3ed97b731c0d8e64779f402e430bdfd9486661b7fa84f",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [28.296791, 29.444875, 29.058458, 29.287458, 44.551167], "csx_calls": 21},
+        "0.62.0": {"solve_ms": [28.548709, 29.587333, 29.277375, 29.46175, 28.606292], "csx_calls": 21},
+        "0.63.0": {"solve_ms": [15.053916, 15.658917, 16.137625, 14.864125, 15.231583], "csx_calls": 21},
+        "checks_0.63.0": {
+          "vertices": 174,
+          "chord_probes": 519,
+          "max_vertex_error": 3.177954017774959e-14,
+          "max_chord_error": 0.00019328557241970988,
+          "max_pair_gap": 0.00018939415140093425,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b8": {
+        "input_sha256": "c218ebdc44472170d94fd5c07b34407c0c967b63a1d5e2f670ed5bd76800107b",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [31.539916, 38.353875, 54.9515, 36.0385, 42.78675], "csx_calls": 26},
+        "0.62.0": {"solve_ms": [30.917709, 30.87475, 30.873875, 31.757417, 31.456208], "csx_calls": 26},
+        "0.63.0": {"solve_ms": [17.480583, 17.846, 17.474417, 19.156917, 17.365584], "csx_calls": 26},
+        "checks_0.63.0": {
+          "vertices": 222,
+          "chord_probes": 663,
+          "max_vertex_error": 3.2467143154296425e-14,
+          "max_chord_error": 0.0007250147281477702,
+          "max_pair_gap": 0.0007306924840748956,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b9": {
+        "input_sha256": "9de257f78da3cb7f423de54793b06c79987a5313a980eeb1c61db0b7ff76f285",
+        "complete": true,
+        "branches": ["transversal open", "transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [11.045792, 6.820958, 7.127458, 6.67475, 6.637459], "csx_calls": 10},
+        "0.62.0": {"solve_ms": [7.065833, 6.8465, 6.928833, 6.720958, 6.988458], "csx_calls": 10},
+        "0.63.0": {"solve_ms": [4.882292, 4.463833, 4.953625, 4.302333, 4.496208], "csx_calls": 10},
+        "checks_0.63.0": {
+          "vertices": 51,
+          "chord_probes": 147,
+          "max_vertex_error": 2.9337630296305466e-14,
+          "max_chord_error": 0.0006330469990103274,
+          "max_pair_gap": 0.0006308809517972487,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b10": {
+        "input_sha256": "d8d903ee8e5bf6b26c6e4a12ff6c841f8df130a0d493baa9fe4a0942960d7699",
+        "complete": true,
+        "branches": ["transversal open", "transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [90.723875, 72.164167, 95.830333, 51.980208, 51.758833], "csx_calls": 40},
+        "0.62.0": {"solve_ms": [52.742708, 52.79375, 53.415666, 52.387417, 53.406875], "csx_calls": 40},
+        "0.63.0": {"solve_ms": [29.624625, 29.237667, 27.4265, 27.41475, 28.517834], "csx_calls": 40},
+        "checks_0.63.0": {
+          "vertices": 181,
+          "chord_probes": 537,
+          "max_vertex_error": 3.182604911552452e-14,
+          "max_chord_error": 0.0005037131782865155,
+          "max_pair_gap": 0.00026729612286365424,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b11": {
+        "input_sha256": "cc6102d9064275e25c59c8a7dff3adf1dd36d67578a17892c35d16e989d8421e",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [53.747041, 74.81625, 69.764167, 70.656459, 64.861542], "csx_calls": 45},
+        "0.62.0": {"solve_ms": [56.577791, 56.788833, 56.079125, 57.1295, 52.925], "csx_calls": 45},
+        "0.63.0": {"solve_ms": [34.350417, 34.566916, 34.07975, 36.8155, 33.517917], "csx_calls": 45},
+        "checks_0.63.0": {
+          "vertices": 78,
+          "chord_probes": 231,
+          "max_vertex_error": 2.930988785010413e-14,
+          "max_chord_error": 1.5822191825116815e-05,
+          "max_pair_gap": 1.4914940328084942e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b12": {
+        "input_sha256": "3aff9f1f7a4f44c5f55b4664ff455f2db92156059d58485897c0d24bee13d17f",
+        "complete": true,
+        "branches": ["overlap open", "overlap open", "overlap open", "overlap open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 1,
+        "0.61.0": {"solve_ms": [26.38, 18.978791, 19.880459, 17.155125, 16.221], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [15.83025, 15.701542, 15.457125, 15.581333, 15.539], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [11.221875, 11.097542, 11.187708, 11.354875, 11.013417], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 75,
+          "chord_probes": 213,
+          "max_vertex_error": 1.498891543130937e-13,
+          "max_chord_error": 0.0005979792872317091,
+          "max_pair_gap": 0.0005979792872317091,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b13": {
+        "input_sha256": "7667712efa2fed5cb81cfb83c720a1496ccf6e9b97cca8c8172b1a74488fccd7",
+        "complete": true,
+        "branches": [],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [5.88375, 5.793208, 5.757125, 5.749166, 5.7475], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [5.923459, 5.858917, 6.157625, 5.970417, 5.657166], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [4.0095, 4.266875, 3.915125, 3.890958, 3.792916], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 1,
+          "chord_probes": 0,
+          "max_vertex_error": 1.3798886712821363e-09,
+          "max_chord_error": 0.0,
+          "max_pair_gap": 1.3798876254062449e-09,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "b14": {
+        "input_sha256": "746df52d68f13aa9d9797d1e5117b8a6f8255603483cd639b77d92bb83af16cd",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["cusp_curve", "cusp_curve"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [10.369917, 10.097917, 10.271833, 10.084084, 10.333166], "csx_calls": 8},
+        "0.62.0": {"solve_ms": [10.597833, 10.019792, 9.738292, 9.803583, 10.244583], "csx_calls": 8},
+        "0.63.0": {"solve_ms": [8.98, 9.6655, 9.407167, 9.159459, 9.286833], "csx_calls": 8},
+        "checks_0.63.0": {
+          "vertices": 22,
+          "chord_probes": 57,
+          "max_vertex_error": 2.144106841825492e-09,
+          "max_chord_error": 1.0493454791530455e-09,
+          "max_pair_gap": 2.144108755081986e-09,
+          "max_cloud_gap": 2.144106841825492e-09,
+          "seam_steps": 0
+        }
+      },
+      "b15": {
+        "input_sha256": "d1b56dbfc7615c1fb6f2963dce1c0fcf28040fa1121f9a6f190fa6fc93f748a2",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [6.791, 6.726666, 6.7565, 6.690541, 7.423917], "csx_calls": 3},
+        "0.62.0": {"solve_ms": [7.151708, 6.660333, 6.364542, 6.183083, 6.380125], "csx_calls": 3},
+        "0.63.0": {"solve_ms": [5.876333, 5.716917, 5.783583, 5.986667, 5.722334], "csx_calls": 3},
+        "checks_0.63.0": {
+          "vertices": 34,
+          "chord_probes": 99,
+          "max_vertex_error": 1.2564123268511746e-14,
+          "max_chord_error": 0.0007389765485698174,
+          "max_pair_gap": 0.0007389765485698131,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "x11": {
+        "input_sha256": "6d31fc2796ed368a5d971f8e35ec6b1022b99f261781f0bd965b1e241119dd48",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [57.08025, 56.6335, 54.492375, 55.349667, 55.485333], "csx_calls": 45},
+        "0.62.0": {"solve_ms": [58.189833, 57.177417, 55.07475, 55.651167, 54.374292], "csx_calls": 45},
+        "0.63.0": {"solve_ms": [34.9575, 34.664, 34.581917, 35.825375, 34.755584], "csx_calls": 45},
+        "checks_0.63.0": {
+          "vertices": 78,
+          "chord_probes": 231,
+          "max_vertex_error": 3.182604911552452e-14,
+          "max_chord_error": 1.5822185289496225e-05,
+          "max_pair_gap": 1.4914934505886455e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n5": {
+        "input_sha256": "b0380b9eabbca4af06fada26ed09c3623def3ed815ab2a862926bfbacc96bc2c",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [13.569416, 13.989125, 14.201208, 13.345542, 13.3075], "csx_calls": 8},
+        "0.62.0": {"solve_ms": [13.194875, 14.008375, 14.22625, 14.2855, 13.624833], "csx_calls": 8},
+        "0.63.0": {"solve_ms": [8.071333, 7.988583, 7.870041, 8.213666, 9.683292], "csx_calls": 8},
+        "checks_0.63.0": {
+          "vertices": 142,
+          "chord_probes": 420,
+          "max_vertex_error": 2.2303759544065933e-14,
+          "max_chord_error": 0.0006115797713421865,
+          "max_pair_gap": 0.0006115797713484082,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 1
+        }
+      },
+      "n6": {
+        "input_sha256": "15aeff3ffaece6a1449678a4da214a900cd4da8b3ff7c74fff9c1183ef0c7ee3",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [2.002708, 1.869208, 1.889834, 2.341375, 1.884583], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [1.9685, 1.9305, 1.881542, 1.875167, 2.031458], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [1.838083, 1.950125, 1.747958, 1.784667, 2.167583], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 999,
+          "chord_probes": 2994,
+          "max_vertex_error": 4.453752065593946e-14,
+          "max_chord_error": 0.00019969389871888864,
+          "max_pair_gap": 0.00019969389871715105,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n8": {
+        "input_sha256": "0f735d5ab4dd475daf62467d2fba9acf0fc0db6c0e9c953039ee12e664c0bd2a",
+        "complete": true,
+        "branches": ["overlap open", "overlap open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [64.83925, 65.484208, 66.389125, 69.152167, 65.494291], "csx_calls": 8},
+        "0.62.0": {"solve_ms": [43.868666, 42.465167, 46.28075, 43.141667, 45.497333], "csx_calls": 8},
+        "0.63.0": {"solve_ms": [34.792416, 34.961625, 39.23125, 34.633708, 34.790625], "csx_calls": 8},
+        "checks_0.63.0": {
+          "vertices": 5,
+          "chord_probes": 6,
+          "max_vertex_error": 0.0,
+          "max_chord_error": 1.4210854715202004e-14,
+          "max_pair_gap": 1.4210854715202004e-14,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n10": {
+        "input_sha256": "851ca2a892b982638a68539c0dadabe291df9e5aa896de708caee8a3825e6267",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [8.249458, 8.52925, 8.155833, 7.755458, 7.753709], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [8.005333, 8.135875, 8.294834, 7.990083, 8.294792], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [7.882875, 8.618125, 8.001458, 7.550042, 7.473791], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 129,
+          "chord_probes": 384,
+          "max_vertex_error": 0.0,
+          "max_chord_error": 0.0002288818359375,
+          "max_pair_gap": 0.0,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n11": {
+        "input_sha256": "7f8db61de6670f259899424201ff53514a5e84b9839bc3aab59472cce11708a2",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [106.904209, 107.533166, 105.694167, 106.404292, 106.311417], "csx_calls": 29},
+        "0.62.0": {"solve_ms": [108.522667, 107.760458, 107.33725, 107.958625, 108.061583], "csx_calls": 29},
+        "0.63.0": {"solve_ms": [53.420375, 54.740625, 55.123375, 53.879708, 55.562708], "csx_calls": 29},
+        "checks_0.63.0": {
+          "vertices": 1447,
+          "chord_probes": 4338,
+          "max_vertex_error": 1.8750252136283673e-12,
+          "max_chord_error": 0.0008330055510011741,
+          "max_pair_gap": 0.0008330055509462188,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n14": {
+        "input_sha256": "5bc5bbc83ae44052dc7334de43735ddec18660e8fb062d9002cdafe5729a7203",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["cusp_curve", "cusp_curve"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [11.4145, 11.273292, 11.764541, 11.666875, 11.724708], "csx_calls": 8},
+        "0.62.0": {"solve_ms": [11.540417, 11.19175, 11.18725, 11.481334, 11.509416], "csx_calls": 8},
+        "0.63.0": {"solve_ms": [10.768166, 11.252333, 10.646083, 10.430042, 10.951375], "csx_calls": 8},
+        "checks_0.63.0": {
+          "vertices": 22,
+          "chord_probes": 57,
+          "max_vertex_error": 2.144106841825492e-09,
+          "max_chord_error": 1.0493454791530455e-09,
+          "max_pair_gap": 2.144108755081986e-09,
+          "max_cloud_gap": 2.144106841825492e-09,
+          "seam_steps": 0
+        }
+      },
+      "n1611": {
+        "input_sha256": "55c1d4388d41e9f7de4f73cd27fae0791e3fe6f5a8fc2dd02dc39fb6dbf0940b",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [35.374375, 35.200916, 34.724375, 35.019459, 35.783], "csx_calls": 7},
+        "0.62.0": {"solve_ms": [36.48825, 34.391834, 35.381791, 35.025, 35.439], "csx_calls": 7},
+        "0.63.0": {"solve_ms": [17.136083, 17.469584, 17.017167, 16.544458, 17.971875], "csx_calls": 7},
+        "checks_0.63.0": {
+          "vertices": 1042,
+          "chord_probes": 3123,
+          "max_vertex_error": 3.1180625167804876e-10,
+          "max_chord_error": 0.0008277719065756265,
+          "max_pair_gap": 0.0008277719051695908,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n1612": {
+        "input_sha256": "c109722015555891b9e73cd15fc810a441c4cfc363b28f5de6548fdd7665e548",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [33.360959, 32.969833, 33.016125, 33.046875, 31.917583], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [32.1415, 32.376542, 33.045041, 32.55275, 32.444542], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [14.952291, 13.92575, 13.793916, 14.941041, 14.361125], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 1076,
+          "chord_probes": 3225,
+          "max_vertex_error": 1.2147309601642442e-10,
+          "max_chord_error": 0.0003888335037865282,
+          "max_pair_gap": 0.00038883345311368123,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n1621": {
+        "input_sha256": "500b348f6b48d4f370afb0512e1c18fdd72683593bbb4be1ecd4e5bad7498ad0",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [30.100708, 30.928083, 30.8, 30.270459, 30.321959], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [30.641917, 30.969916, 30.1875, 32.891709, 29.750458], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [13.522208, 13.614791, 13.202333, 13.535, 13.575958], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 1062,
+          "chord_probes": 3183,
+          "max_vertex_error": 3.1401408087241462e-09,
+          "max_chord_error": 0.0008277848452164187,
+          "max_pair_gap": 0.0008277848448784169,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n1622": {
+        "input_sha256": "d39582bf3b583c0b3135d6af2eb8eaa340ac95bff588ee6dfc2a70cb88449be6",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [27.490541, 28.088708, 27.751292, 28.061125, 27.871708], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [27.870125, 27.795583, 27.779, 28.206417, 28.505875], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [11.128375, 10.51425, 10.12075, 11.120417, 11.405375], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 1107,
+          "chord_probes": 3318,
+          "max_vertex_error": 5.894243184252751e-11,
+          "max_chord_error": 0.0008286299799986401,
+          "max_pair_gap": 0.0008286299795818646,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n1631": {
+        "input_sha256": "17e32aa5fbc6aab2482e711c88bb2b375b92bbb3db4d1ef81e54532f59672307",
+        "complete": true,
+        "branches": ["transversal open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [34.312583, 35.180709, 34.82475, 34.763292, 34.155333], "csx_calls": 5},
+        "0.62.0": {"solve_ms": [33.863375, 35.269792, 34.812958, 34.018875, 33.929125], "csx_calls": 5},
+        "0.63.0": {"solve_ms": [15.441, 15.234792, 15.549125, 14.842625, 14.729291], "csx_calls": 5},
+        "checks_0.63.0": {
+          "vertices": 1128,
+          "chord_probes": 3381,
+          "max_vertex_error": 3.63097532313695e-09,
+          "max_chord_error": 0.0008287455853507477,
+          "max_pair_gap": 0.0008287455856566358,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n17": {
+        "input_sha256": "6a72c0073bcd555ccf5dacd9c9dca3b74ebf5149ea9b88fb37a4126d73f3f5c9",
+        "complete": true,
+        "branches": ["overlap open", "overlap open", "overlap open", "overlap open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 1,
+        "0.61.0": {"solve_ms": [39.866, 40.447875, 39.98375, 40.022583, 40.290875], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [39.958959, 40.732042, 40.851084, 41.128875, 41.780375], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [18.515375, 18.75925, 18.474292, 18.682458, 18.70975], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 356,
+          "chord_probes": 1056,
+          "max_vertex_error": 6.80189154204697e-08,
+          "max_chord_error": 0.0002399213520974834,
+          "max_pair_gap": 0.00022732735039979887,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n18": {
+        "input_sha256": "ebe1ed8631e543b71bbe3256f917134b69aac13bdeb217f6fba2986eddda2673",
+        "complete": true,
+        "branches": ["overlap open", "overlap open", "overlap open", "overlap open", "overlap open", "overlap open", "overlap open", "overlap open", "overlap open", "overlap open"],
+        "points": 0,
+        "singularities": [],
+        "regions": 1,
+        "0.61.0": {"solve_ms": [78.2755, 78.75125, 79.912708, 78.066416, 78.657875], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [78.079917, 77.75375, 78.656958, 78.126584, 79.420334], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [15.076541, 15.55675, 14.81625, 14.325333, 14.366791], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 534,
+          "chord_probes": 1572,
+          "max_vertex_error": 1.1546319456101628e-14,
+          "max_chord_error": 0.00013410323184931834,
+          "max_pair_gap": 0.0,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "n18offset": {
+        "input_sha256": "7c2393ed4cd756d85c7959cc16f5865f0a4bdef38439f07cfe6a962ade78f10e",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["cusp_curve", "cusp_curve"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [44.396333, 44.691125, 45.350917, 44.712209, 44.797], "csx_calls": 55},
+        "0.62.0": {"solve_ms": [46.934958, 45.480375, 45.009167, 45.578875, 43.82875], "csx_calls": 55},
+        "0.63.0": {"solve_ms": [42.140459, 40.632917, 41.986375, 41.8695, 40.848292], "csx_calls": 55},
+        "checks_0.63.0": {
+          "vertices": 22,
+          "chord_probes": 57,
+          "max_vertex_error": 4.0907791547099376e-10,
+          "max_chord_error": 2.01849367652881e-10,
+          "max_pair_gap": 4.0907791547099376e-10,
+          "max_cloud_gap": 4.0907791547099376e-10,
+          "seam_steps": 0
+        }
+      },
+      "n18s3": {
+        "input_sha256": "e8224ad58c64724889594e18e1263502109c2812341e83379b18e7e2fb4359b3",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["cusp_curve", "cusp_curve"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [20.546334, 21.001583, 20.497208, 21.040542, 20.873208], "csx_calls": 34},
+        "0.62.0": {"solve_ms": [21.28175, 21.249208, 21.035375, 20.126542, 21.637375], "csx_calls": 34},
+        "0.63.0": {"solve_ms": [18.569917, 18.567875, 18.351292, 19.136, 18.231792], "csx_calls": 34},
+        "checks_0.63.0": {
+          "vertices": 22,
+          "chord_probes": 57,
+          "max_vertex_error": 4.7969287467099374e-09,
+          "max_chord_error": 2.369597678333545e-09,
+          "max_pair_gap": 4.7969287467112535e-09,
+          "max_cloud_gap": 4.7969287467112535e-09,
+          "seam_steps": 0
+        }
+      },
+      "n19": {
+        "input_sha256": "f56898cc88dcd02790ad065be6157c5905f23fbcb9ecf4a0eeba8608ac44ac37",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [255.688292, 247.896667, 246.458083, 247.487583, 247.408541], "csx_calls": 263},
+        "0.62.0": {"solve_ms": [247.450542, 242.659208, 242.900417, 244.539875, 247.937708], "csx_calls": 263},
+        "0.63.0": {"solve_ms": [158.015625, 154.116375, 156.736541, 156.18475, 165.115542], "csx_calls": 263},
+        "checks_0.63.0": {
+          "vertices": 788,
+          "chord_probes": 2355,
+          "max_vertex_error": 3.703693360512872e-13,
+          "max_chord_error": 0.00046922014990056425,
+          "max_pair_gap": 0.0006115819328223265,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 2
+        }
+      },
+      "tor": {
+        "input_sha256": "797ec8e59a679f0425f16a4ea5bd325a644215145f45a3403c2d318b713cf6af",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [83.133625, 83.37325, 82.494458, 81.453083, 82.849917], "csx_calls": 49},
+        "0.62.0": {"solve_ms": [82.841875, 81.504917, 82.105625, 80.337541, 82.225125], "csx_calls": 49},
+        "0.63.0": {"solve_ms": [60.414375, 60.396583, 62.381625, 61.460958, 61.277833], "csx_calls": 56},
+        "checks_0.63.0": {
+          "vertices": 370,
+          "chord_probes": 1107,
+          "max_vertex_error": 2.9091708296926213e-12,
+          "max_chord_error": 0.0006649449632548453,
+          "max_pair_gap": 0.0008148941596676142,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "gone_circle": {
+        "input_sha256": "d605f89723afe602ff61e436f1412a4b803dde082f84785f06620e2306d7588f",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [13.491291, 13.620958, 13.187541, 13.951167, 13.529334], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [13.803416, 13.891334, 13.453084, 13.696583, 13.7095], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [13.893625, 13.693625, 13.198333, 13.006166, 14.462167], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 103,
+          "chord_probes": 306,
+          "max_vertex_error": 1.577001037516612e-16,
+          "max_chord_error": 0.00010662582370357104,
+          "max_pair_gap": 0.0001066258237035719,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0,
+          "analytic_passed": true
+        }
+      },
+      "gtwo_circles": {
+        "input_sha256": "98044a7e95d2eb9f76219f23254f5e6cf0d9b1de279688fcc7ba161f00dd8eb4",
+        "complete": true,
+        "branches": ["transversal closed", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [30.257458, 29.764167, 30.402, 30.378542, 30.042625], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [29.781542, 29.59775, 30.079333, 29.844375, 29.516625], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [29.48525, 30.223708, 29.988458, 30.372167, 30.875084], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 224,
+          "chord_probes": 666,
+          "max_vertex_error": 3.3767334183427734e-16,
+          "max_chord_error": 3.854096814929758e-05,
+          "max_pair_gap": 3.85409681492966e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0,
+          "analytic_passed": true
+        }
+      },
+      "gnested_circles": {
+        "input_sha256": "e768db8cf9bcfa0017a4aea2b0e537605467604c5aadcb616505ec5ee2bcef8d",
+        "complete": true,
+        "branches": ["transversal closed", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [28.188208, 28.11575, 28.297333, 27.9335, 28.214375], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [27.783583, 27.219541, 27.229, 27.465458, 29.154167], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [28.128625, 28.35175, 28.471375, 28.918833, 28.047542], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 229,
+          "chord_probes": 681,
+          "max_vertex_error": 3.5110486979170994e-16,
+          "max_chord_error": 1.785350908710859e-05,
+          "max_pair_gap": 1.7853509087110812e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0,
+          "analytic_passed": true
+        }
+      },
+      "gnearby_circles": {
+        "input_sha256": "70b8a5ccb6861f029ec8b466328433ef0f1321f182e332ef70287544b58e8d1b",
+        "complete": true,
+        "branches": ["transversal closed", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [24.209, 24.376708, 24.086209, 24.001791, 24.229542], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [23.808125, 24.281, 24.073542, 24.296209, 24.382916], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [24.197333, 24.3545, 24.634375, 24.217791, 24.586917], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 192,
+          "chord_probes": 570,
+          "max_vertex_error": 4.003721032919898e-16,
+          "max_chord_error": 5.211248582293426e-06,
+          "max_pair_gap": 5.211248582307023e-06,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0,
+          "analytic_passed": true
+        }
+      },
+      "line": {
+        "input_sha256": "e476639a28e1df7907da65ec6a87a16b55917185620b30346aa0327af3bb85f6",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [7.082083, 6.7045, 6.970834, 7.130542, 6.977625], "csx_calls": 3},
+        "0.62.0": {"solve_ms": [6.785167, 6.673875, 6.470375, 6.756791, 6.581583], "csx_calls": 3},
+        "0.63.0": {"solve_ms": [7.387708, 7.170083, 7.254583, 6.821375, 7.150167], "csx_calls": 3},
+        "checks_0.63.0": {
+          "vertices": 10,
+          "chord_probes": 24,
+          "max_vertex_error": 2.7122345183581646e-16,
+          "max_chord_error": 2.770982599923146e-16,
+          "max_pair_gap": 4.0568276371899906e-16,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "line10": {
+        "input_sha256": "6f6c471041b40549646fe3554e026d6fe4099e9eaad00421bc00b4b99b2f75de",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [9.780041, 9.763708, 9.406834, 9.614959, 9.550917], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [9.183125, 9.692958, 9.75875, 9.447958, 9.337042], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [9.919167, 9.882875, 9.524875, 10.173416, 9.323458], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 10,
+          "chord_probes": 24,
+          "max_vertex_error": 2.2222798495157083e-16,
+          "max_chord_error": 3.140318098126797e-16,
+          "max_pair_gap": 3.7580073363607895e-16,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "line5": {
+        "input_sha256": "728ec8b4e6237d3a1dcd9d276c479ee509f0616a0b8a87f8500d209e8264c058",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [8.098708, 7.761583, 7.464125, 7.802917, 7.548416], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [7.359334, 7.522583, 7.253167, 8.061792, 7.674833], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [7.570667, 7.828667, 8.033625, 8.032542, 7.822042], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 10,
+          "chord_probes": 24,
+          "max_vertex_error": 2.3479724158959924e-16,
+          "max_chord_error": 2.3410131871968674e-16,
+          "max_pair_gap": 2.6945789820192466e-16,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "side": {
+        "input_sha256": "a1886cc20af84a05aa8ef2135c1ea265aea4051fdf8605c209a34f29a816e66b",
+        "complete": true,
+        "branches": ["tangential closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [49.281709, 49.838959, 49.810416, 50.896792, 49.649333], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [49.848208, 48.885375, 49.50425, 50.746584, 49.035667], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [50.077375, 49.880208, 49.615958, 49.284792, 49.934292], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 425,
+          "chord_probes": 1272,
+          "max_vertex_error": 2.482684755448942e-16,
+          "max_chord_error": 1.607643638782447e-11,
+          "max_pair_gap": 1.607642908620854e-11,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "ring": {
+        "input_sha256": "1038f8b56cc4f98ff9d3656d0b2ce0bcdc7236b784e6755df58b2f814fa4ab02",
+        "complete": true,
+        "branches": ["tangential closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [35.667708, 35.664208, 35.786833, 35.77525, 34.717208], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [35.372042, 35.354458, 34.721375, 34.895458, 35.818334], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [35.138917, 35.905875, 35.099291, 35.30525, 35.704167], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 315,
+          "chord_probes": 942,
+          "max_vertex_error": 4.767878011351717e-16,
+          "max_chord_error": 4.434858010557778e-09,
+          "max_pair_gap": 4.4348582809578e-09,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "ruling": {
+        "input_sha256": "f0b7f195a3b1e9d02e6a09bd3715d2eec9c20f93688398ead646634942bfe4c2",
+        "complete": true,
+        "branches": ["tangential open"],
+        "points": 0,
+        "singularities": ["cusp_curve"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [1.201042, 1.137208, 1.251083, 1.321, 1.175042], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [1.211417, 1.187, 1.444334, 1.225542, 1.171375], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [1.185208, 1.144791, 1.2975, 1.145083, 1.104791], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 3,
+          "chord_probes": 3,
+          "max_vertex_error": 0.0,
+          "max_chord_error": 0.0,
+          "max_pair_gap": 0.0,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "near_ruling": {
+        "input_sha256": "e32b256d84d94eb85589f11becffa0f4b9a8c5c8bd2b5c12e3bf7520c14c9a0b",
+        "complete": true,
+        "branches": ["overlap open"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [4.460333, 3.874791, 3.838083, 4.195958, 3.782083], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [4.073542, 4.04475, 3.920834, 4.225708, 3.8765], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [3.789, 4.238375, 4.298667, 3.918667, 3.694792], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 3,
+          "chord_probes": 3,
+          "max_vertex_error": 4.3101091518910155e-16,
+          "max_chord_error": 0.0,
+          "max_pair_gap": 6.418483840966274e-16,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "mixed": {
+        "input_sha256": "7acd0063121d924b568550bb8563a1ed4be0d435846f263d8e4917c3ef7b8caf",
+        "complete": true,
+        "branches": ["tangential open", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [17.959292, 18.116291, 18.28975, 18.157125, 18.083333], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [18.16375, 17.846333, 17.847, 18.387834, 18.032584], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [17.884708, 18.021125, 17.737791, 17.901125, 18.124709], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 124,
+          "chord_probes": 366,
+          "max_vertex_error": 2.0105965503972553e-16,
+          "max_chord_error": 4.822786790857005e-05,
+          "max_pair_gap": 4.822786790854952e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "one": {
+        "input_sha256": "b0e5f62631b8f28e12ddc775fcdc182c408572c2d79075d7d707275080d241ee",
+        "complete": true,
+        "branches": ["tangential open", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [19.344125, 19.325041, 19.544666, 19.152291, 19.504542], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [19.18075, 18.732709, 18.79375, 19.035583, 19.501833], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [19.519333, 19.810792, 19.987042, 19.45125, 19.6835], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 146,
+          "chord_probes": 432,
+          "max_vertex_error": 1.6712952056082693e-16,
+          "max_chord_error": 2.9800380164763553e-05,
+          "max_pair_gap": 2.980038016473569e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "two": {
+        "input_sha256": "0a7efb9b930e85de41a6ac7cc2e44eb938965169c96da8622be3c5657405fbd1",
+        "complete": true,
+        "branches": ["tangential open", "transversal closed", "transversal closed"],
+        "points": 0,
+        "singularities": [],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [27.639, 28.082417, 27.098166, 27.811458, 27.976375], "csx_calls": 0},
+        "0.62.0": {"solve_ms": [28.009958, 27.882709, 27.607791, 27.773834, 27.050792], "csx_calls": 0},
+        "0.63.0": {"solve_ms": [29.49675, 27.343333, 27.222792, 27.321333, 27.485167], "csx_calls": 0},
+        "checks_0.63.0": {
+          "vertices": 180,
+          "chord_probes": 531,
+          "max_vertex_error": 4.718412967342716e-16,
+          "max_chord_error": 2.5143991035062204e-05,
+          "max_pair_gap": 2.5143991035021604e-05,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "eps0.04": {
+        "input_sha256": "77fdb75b5a9b361aee4f693e92f06f9b166ca2eafc39ec04db199ea25f2f1e4a",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [34.943625, 35.223334, 35.499667, 35.048458, 35.456541], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [34.345084, 34.446292, 34.945542, 35.717208, 34.815958], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [35.450042, 35.348458, 35.095708, 34.4075, 35.163459], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 292,
+          "chord_probes": 870,
+          "max_vertex_error": 3.5131397896356945e-16,
+          "max_chord_error": 1.1067607636499322e-06,
+          "max_pair_gap": 1.1067607637347437e-06,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "eps.005": {
+        "input_sha256": "4537930236d5b44ace6699a042acaa109f46226ae19ea504981a6dd9560c8de8",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [18.978875, 18.860791, 19.158541, 19.241584, 18.550667], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [18.527625, 18.69275, 18.599792, 18.804125, 18.398459], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [18.493917, 18.987541, 19.514042, 18.278208, 18.24825], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 122,
+          "chord_probes": 360,
+          "max_vertex_error": 3.4573513343333764e-16,
+          "max_chord_error": 3.262733197326728e-08,
+          "max_pair_gap": 3.262733201080287e-08,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "eps.001": {
+        "input_sha256": "12e919d83d6482ca25b232a5d521f8076742717bf54c24ce38585fcc8224a47f",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [18.450417, 18.180125, 18.086458, 18.768083, 18.43], "csx_calls": 4},
+        "0.62.0": {"solve_ms": [18.268375, 18.082416, 19.053792, 18.385875, 18.57275], "csx_calls": 4},
+        "0.63.0": {"solve_ms": [18.671291, 19.03925, 19.068583, 18.741625, 18.848333], "csx_calls": 4},
+        "checks_0.63.0": {
+          "vertices": 94,
+          "chord_probes": 276,
+          "max_vertex_error": 1.0907483498342616e-15,
+          "max_chord_error": 4.730261242614669e-09,
+          "max_pair_gap": 4.730261271670589e-09,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      },
+      "shift": {
+        "input_sha256": "34b7aa203033d1caed47b7fda70140e5228811363119a1ba36b257df9b3679c7",
+        "complete": true,
+        "branches": ["transversal closed"],
+        "points": 0,
+        "singularities": ["tangent_point"],
+        "regions": 0,
+        "0.61.0": {"solve_ms": [49.342333, 48.784542, 49.454167, 48.908958, 49.939458], "csx_calls": 2},
+        "0.62.0": {"solve_ms": [49.073334, 49.233708, 48.192167, 48.584334, 49.249958], "csx_calls": 2},
+        "0.63.0": {"solve_ms": [48.77325, 49.942458, 48.857209, 49.91175, 50.702417], "csx_calls": 2},
+        "checks_0.63.0": {
+          "vertices": 423,
+          "chord_probes": 1263,
+          "max_vertex_error": 2.270215023232945e-16,
+          "max_chord_error": 1.6036591407823511e-07,
+          "max_pair_gap": 1.60365914100542e-07,
+          "max_cloud_gap": 0.0,
+          "seam_steps": 0
+        }
+      }
+    }
+  }
+}

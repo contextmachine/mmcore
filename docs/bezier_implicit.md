@@ -1,14 +1,37 @@
 # Signed implicit evaluator for rational Bézier patches
 
+Use `build_implicit` when you need many spatial queries against the same
+bounded patch. It builds one polynomial and checks a geometric error bound
+over the whole parameter square. The model stores polynomial coefficients
+and a set of boxes for validity queries. It does not tessellate the patch.
+
+## Evaluate a rational patch
+
+This patch covers the unit square in the XY plane. Doubling the weights
+on its second column changes the parameterization while leaving the square
+in place. The first three coordinates have already been multiplied by
+their weights.
+
 ```python
+import numpy as np
 from mmcore.implicit.bezier import build_implicit
 
-model = build_implicit(control_net, abs_tol)
-values = model.evaluate(points)
-gradients = model.gradient(points)
-valid = model.validity_mask(points)
-report = model.report
+net = np.array([[[0.0, 0.0, 0.0, 1.0], [0.0, 2.0, 0.0, 2.0]],
+                [[1.0, 0.0, 0.0, 1.0], [2.0, 2.0, 0.0, 2.0]]])
+model = build_implicit(net, abs_tol=1e-6)
+probes = np.array([[0.5, 0.5, -1e-7], [0.5, 0.5, 1e-7]])
+values = model(probes)
+gradients = model.gradient(probes)
+
+assert model.report.error_bound <= 1e-6
+assert model.validity_mask(probes).all()
+assert values[0] < 0 < values[1]
+assert np.all(gradients[:, 2] > 0)
 ```
+
+The sign follows the oriented surface normal. Field values have a
+polynomial scale, so comparing `abs(model(p))` directly with a distance
+tolerance can give the wrong answer.
 
 `control_net` is a finite floating NumPy array of shape `(N, M, 4)`
 containing `(w*x, w*y, w*z, w)`. Weights must be positive. Multiply the
@@ -50,6 +73,37 @@ conversion follows a certified coordinate direction and may reach the
 continuation. It uses the real polynomial value. Query arithmetic is
 binary64 and signs close to a root can be sensitive to rounding.
 
+## Reuse a model in CSX
+
+For a single intersection use [`bez_csx`](bezier_csx.md) directly. By
+default it tries a lightweight quadratic filter. If you already built a
+model of degree 1 through 12, you can pass it as `field`. The solver
+bounds the field on the actual input controls and checks the bounded
+curve and patch. It does not assume the zero set ends at the patch edges.
+
+On the same weighted square, a vertical line through `(0.5, 0.5)` hits
+the patch. A line through `(2, 0.5)` crosses the same plane outside the
+parameter square.
+
+```python
+import numpy as np
+from mmcore.implicit.bezier import build_implicit
+from mmcore.numeric.intersection.csx import bez_csx
+
+net = np.array([[[0.0, 0.0, 0.0, 1.0], [0.0, 2.0, 0.0, 2.0]],
+                [[1.0, 0.0, 0.0, 1.0], [2.0, 2.0, 0.0, 2.0]]])
+model = build_implicit(net, abs_tol=1e-6)
+for x in (0.5, 2.0):
+    line = np.array([[x, 0.5, -1.0, 1.0], [x, 0.5, 1.0, 1.0]])
+    answer = bez_csx(line, net, atol=1e-6, field=model)
+    assert answer["boundary_topology_complete"] and not answer["budget_exhausted"]
+    print(x, len(answer["isolated"]))
+```
+
+The counts are 1 and 0. For the first line the intersection has
+`t = 0.5`, `u = 0.5` and `v = 1/3`. The weights give the relation
+`y = 2v/(1+v)`, so `v` differs from the Cartesian Y coordinate.
+
 ## Construction and error bound
 
 Construction first tries low-degree singular vectors of a sampled
@@ -59,7 +113,7 @@ derivative samples off the surface to reduce oscillation. The candidate
 generator uses samples and numerical regularization. Every candidate must
 pass the same independent geometric certificate. This follows the
 linear-algebra approach to implicitization and its guidance on
-controlling singularities. [Barrowclough and Dokken, §§7.2–7.3 and 8.1](https://arxiv.org/pdf/1605.08638)
+controlling singularities. [Barrowclough and Dokken, sections 7.2–7.3 and 8.1](https://arxiv.org/pdf/1605.08638)
 
 For a degree-$d$ candidate, construction composes the homogeneous
 numerator $R=W^d F(A/W,B/W,C/W)$. On each parameter cell, write the
@@ -80,7 +134,7 @@ along one coordinate direction and opposite signs over its entire pair
 of box faces certify a single zero graph throughout that box. All boxes
 use the same polynomial, including where they meet. This normal-line
 argument uses a directional derivative and an explicit bracket.
-[Aigner et al., §§4–5](https://www.ag.jku.at/pubs/2006assj.pdf)
+[Aigner et al., sections 4–5](https://www.ag.jku.at/pubs/2006assj.pdf)
 
 Projective base points are permitted. For the Busé–Chen chart, the
 degree-five algebraic carrier has a second branch meeting the supplied
@@ -88,7 +142,7 @@ chart at $u=0$. The builder certifies a regular local approximation
 through that edge. The independent fixture confirms the exact
 coefficient-identity ranks of 35 and 55 for degrees four and five.
 [Busé and Chen, Theorem 4.4 and Example 5.7](https://arxiv.org/pdf/2006.16655v2)
-[Abbott, Bigatti and Robbiano, §§4.2, 5 and 6](https://arxiv.org/pdf/1602.03993v2)
+[Abbott, Bigatti and Robbiano, sections 4.2, 5 and 6](https://arxiv.org/pdf/1602.03993v2)
 
 Malformed input raises `ValueError` or `TypeError`. A collapsed or
 numerically unresolved parameterization raises `DegeneratePatchError`
@@ -102,6 +156,8 @@ Each input parameter degree is limited to 16, and each cell can be
 bisected 20 times from the root of the subdivision.
 
 ## Independent checks and benchmarks
+
+Run from the root of a [built checkout](ARCHITECTURE.md#build-and-test).
 
 ```sh
 python -m pytest tests/test_bezier_implicit.py -q
@@ -125,7 +181,10 @@ two warped bicubics. These are sample measurements.
 
 ### Measured costs
 
-Apple M4 Max, macOS 26.6.1, CPython 3.14.6, NumPy 2.5.0 and SciPy 1.18.0,
+The [benchmark snapshot](bezier_implicit_benchmark.json) was recorded in
+[the evaluator commit](https://github.com/contextmachine/mmcore/commit/1dfb0372b51ec918fc2539177fa5a4a4390abec5)
+on 2026-12-12. It used an Apple M4 Max, macOS 26.6.1, CPython 3.14.6,
+NumPy 2.5.0 and SciPy 1.18.0,
 with Accelerate and `VECLIB_MAXIMUM_THREADS=1`. Builds are medians of three fresh
 constructions. Query medians use a reused model and batches of 4,096
 points. Traced build peak includes Python and NumPy allocations. The
@@ -148,4 +207,28 @@ and validity-mask throughput.
 The zero-weight input raised `ValueError`. The folded patch, which
 visits the same location with opposite orientations, raised
 `ImplicitizationError` after about 220 ms. These measurements apply to
-the recorded fixtures and environment. [Full benchmark results](bezier_implicit_benchmark.json)
+the recorded fixtures and environment.
+
+## Custom implicit functions
+
+If you already have an equation, you can define its values and bounds
+directly. The generic `Implicit2D` and `Implicit3D` classes support
+operations such as union and intersection. A user-defined field does not
+acquire the Bézier builder's certificate.
+
+```python
+import numpy as np
+from mmcore.implicit import Implicit2D
+
+class UnitDisk(Implicit2D):
+    def implicit(self, xy):
+        x, y = xy
+        return x*x + y*y - 1.0
+
+    def bounds(self):
+        return np.array([-1.0, -1.0]), np.array([1.0, 1.0])
+
+disk = UnitDisk()
+assert disk([0.0, 0.0]) < 0
+assert disk([1.0, 0.0]) == 0
+```

@@ -1,56 +1,83 @@
 # Bézier curve–surface intersection
 
-`bez_csx` intersects a spatial Bézier curve with the **bounded** tensor-product
-patch. The curve parameter `t` and both surface parameters `u, v` lie in the
-closed unit interval. The same engine handles the Bézier pieces of
-`nurbs_csx` and the boundary and cut curves of `bez_ssx`.
-See [NURBS intersection and knot contacts](nurbs_intersections.md) for
-span selection, assembly and the treatment of internal knots.
+`bez_csx` intersects a spatial Bézier curve with a **bounded** tensor-product
+patch. The curve parameter `t` and both surface parameters `u, v` lie in
+`[0, 1]`. If your inputs have knots, use [`nurbs_csx`](nurbs_intersections.md)
+to recover parameters in the original domains.
+
+With `rational=True` (the default), supply homogeneous controls
+`(w*x, w*y, w*z, w)` with finite positive weights. The curve array has
+shape `(p+1, 4)` and the surface array has shape `(m+1, n+1, 4)` for
+degrees `p` and `(m, n)`. With `rational=False` the last dimension of
+both arrays is 3 and contains Cartesian coordinates. Give `atol` in model
+units.
+
+## A line near a tangency
+
+The following patch has a minimum height of zero. Move a horizontal line
+through that height while keeping the tolerance fixed.
 
 ```python
 import numpy as np
 from mmcore.numeric.intersection.csx import bez_csx
 
-C = np.array([[-40., 0., 0., 1.], [40., 0., 0., 1.]])
-S = np.array([[[x*w, y*w, z*w, w] for y in (-20., 20.)]
-              for x, z, w in ((-60., 15., 17/16), (0., -17., 15/16), (60., 15., 17/16))])
+profile = [(-60.0, 15.0, 17/16), (0.0, -17.0, 15/16), (60.0, 15.0, 17/16)]
+patch = np.array([[[x*w, y*w, z*w, w] for y in (-20.0, 20.0)]
+                  for x, z, w in profile])
 
-result = bez_csx(C, S, atol=1e-5)
-assert result["boundary_topology_complete"] and not result["budget_exhausted"]
-point, = result["isolated"]
-assert (point["t"], point["u"], point["v"]) == (0.5, 0.5, 0.5)
-assert not result["overlaps"]
+for height in (-0.0005, 0.0, 0.0005):
+    line = np.array([[-40.0, 0.0, height, 1.0], [40.0, 0.0, height, 1.0]])
+    result = bez_csx(line, patch, atol=0.001)
+    if result["budget_exhausted"] or not result["boundary_topology_complete"]:
+        raise RuntimeError(result)
+    print(height, len(result["isolated"]), len(result["overlaps"]))
 ```
 
-With `rational=True` (the default), supply homogeneous controls
-`(w*x, w*y, w*z, w)` with positive finite weights. With `rational=False`,
-supply three Cartesian coordinates. Use `atol` in the same units as the geometry.
+| Height | Isolated events | Overlaps | Geometry |
+|---:|---:|---:|---|
+| −0.0005 | 0 | 0 | The line passes below the patch. |
+| 0 | 1 | 0 | The line touches at `t = u = v = 0.5`. |
+| +0.0005 | 2 | 0 | A crossing on each side of the minimum. |
+
+The gap in the first case is smaller than `atol`. CSX does not perform
+a general search for interior distance minima. Boundary contacts and
+sustained coincidence have separate tolerance tests. A small gap alone
+does not determine the number of events.
 
 ## Reading the result
 
-- An isolated event contains `t`, `u`, `v` and `point`. The point is checked
-  on both operands. An isolated touch can produce one record. Two resolved
-  crossings remain separate even when their distance is below `atol`.
-  Several UV preimages can share a curve parameter.
-- An overlap contains `t_range`, `u_range`, `v_range`. Index 0 on all three
-  gives the start in curve order. Index 1 gives the end. The UV coordinates
-  may decrease. A tolerance overlap can carry `boundary_contacts` for SSX.
-  The bounded parametric solver still handles sustained CAD coincidence,
-  including the existing sampled overlap policy.
-- Check `parameter_fibers` for a free parameter. Inspect `budget_exhausted`
-  and `boundary_topology_complete` together before relying on an exhaustive
-  answer. `cells_processed` includes the native attempt and any fallbacks.
-  The default tolerance tier does not guarantee an exact root census.
-- No general search for interior minima of the distance is performed.
-  In the example above, translating the segment to z = −0.0005 at
-  `atol=0.001` gives zero events. At z = +0.0005 it gives two.
-  A point at a parameter boundary may still represent a tolerance contact.
+- `isolated` contains records with `t`, `u`, `v` and `point`. Inspect the
+  full triples. Several UV pairs can map to the same point on the curve.
+- `overlaps` contains paired `t_range`, `u_range` and `v_range` endpoints
+  in curve order. UV coordinates can decrease. A tolerance overlap can
+  retain `boundary_contacts` needed by a surface intersection.
+- `parameter_fibers` represents free parameters, for example along an edge
+  that collapses to a point. These three collections are lists in the
+  direct Bézier API.
+- Read `budget_exhausted` and `boundary_topology_complete` together.
+  `cells_processed` includes work spent on earlier attempts. On partial
+  results inspect `truncation_cause` and `unresolved_parameter_boxes`
+  when present.
+- The default modeling mode can resolve close crossings but does not
+  guarantee a census of all algebraic roots. `tolerance_tier=False` asks
+  for the equality search. That search can return unresolved boxes.
+
+## How a query runs
+
+For supported degrees, the default path first tries a local implicit
+filter and an interval search on the original operands. It can retry
+difficult boxes using exact reductions or higher precision. If the
+attempt is inconclusive, the [parametric solver](csx_v4_algorithm.md)
+uses the remaining work allowance. An explicit `max_depth`, the
+equality-only mode and expert source-residual queries select the
+parametric path directly.
 
 ## Implicit separation
 
 `field="quadric"` fits a quadratic in a local frame for each distinct
 target. `field="none"` allows comparison with the same interval search
-without this filter. A previously built [signed implicit evaluator](bezier_implicit.md)
+without this filter. These options belong to `bez_csx`. The NURBS adapter
+manages its own per-query context. A previously built [signed implicit evaluator](bezier_implicit.md)
 of degree 1 through 12 may be supplied as `field=model`. CSX does not call
 `build_implicit` internally. Fitting the full signed model for each cut can
 cost more than solving the intersection.
@@ -155,9 +182,9 @@ representative when a Bernstein bound proves the whole affine path between
 their parameter pairs lies within tolerance. An inconclusive bound falls
 back to following the curved pairing. This step never merges two roots.
 
-Run `python examples/csx/overlap_nurbs_intersection_4.py` for the
-tangential departure example. Its expected result is a single joined
-overlap with no isolated points.
+The [tangential departure example](../examples/csx/overlap_nurbs_intersection_4.py)
+returns one joined overlap with no isolated points. See the [NURBS measurements](nurbs_intersections.md#performance)
+for timings and the command to run it.
 
 ## Work limits and integration
 
@@ -175,11 +202,10 @@ and one third of what remains. The parametric fallback receives the
 unspent balance. Its Newton and projection loops stop on an accepted
 step that leaves every parameter unchanged.
 
-Explicit `max_depth`, `tolerance_tier=False`, source residual proofs, small
-budgets and collapsed curves use the parametric solver directly in standalone
-CSX. A precision retry can recenter several disjoint parameter boxes. The
-native search checks separation before accepting any additional box and
-continues searching the complement.
+Collapsed curves and small cell budgets can also bypass the native search.
+A precision retry can recenter several disjoint parameter boxes. The native
+search checks separation before accepting any additional box and continues
+searching the complement.
 
 [SSX](general_ssx.md) selects the solver per face. A collapsed edge can be
 handled as a point with a free parameter when a distance bound verifies a
@@ -188,7 +214,9 @@ implicit filter. The remaining SSX search budget pays for every attempt.
 
 ## Reproducing the comparison
 
-Run from the root of a built checkout.
+Run from the root of a [built checkout](ARCHITECTURE.md#build-and-test).
+The [release comparison](nurbs_intersections.md#performance) reports the
+`cached` column of the replay alongside NURBS examples.
 
 ```sh
 export VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
