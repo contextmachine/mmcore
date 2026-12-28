@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "mmcore",
+  "description": "Python computational geometry for CAD and CAM with NumPy and compiled kernels. Construct and evaluate NURBS and rational Bézier curves and surfaces, compute curve–curve, curve–surface and surface–surface intersections (CCX, CSX, SSX), recover UV parameters, find closest points, combine planar regions and export STEP surfaces.",
+  "branch": "tiny",
+  "folders": ["docs", "pages/content"],
+  "excludeFolders": ["docs/superpowers"],
+  "excludeFiles": [
+    "RESTRUCTURE.md", "installation.md", "first-intersection.md", "closest-points.md", "migration.md"
+  ],
+  "rules": [
+    "Use the public imports shown in the mmcore guides. NURBS parameters are in the original knot domains.",
+    "Use tol for nurbs_ccx and nurbs_csx and atol for nurbs_ssx. Check completion before treating a result as empty.",
+    "Keep paired curve and surface parameters together, including reversed overlap intervals and seam samples."
+  ]
+}

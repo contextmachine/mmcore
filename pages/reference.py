@@ -2,6 +2,7 @@
 import ast
 from functools import lru_cache
 from html import escape as h
+from itertools import groupby
 
 from catalog import ROOT, REPO
 from layout import icon
@@ -109,24 +110,33 @@ def signature(module, name):
     return name + '(' + ', '.join(parts) + ')'
 
 
+def entries():
+    """Keep the rendered, structured and offline public API in sync."""
+    for group, items in API.items():
+        for module, name, impl, text, guide in items:
+            f = definitions(impl)[name]
+            yield dict(group=group, module=module, name=name, description=text, guide=guide,
+                       statement=f'from {module} import {name}', signature=signature(impl, name),
+                       source=f'{REPO}/blob/tiny/{module_path(impl).relative_to(ROOT).as_posix()}#L{f.lineno}')
+
+
 def reference():
     body = ['<p>Common Python entry points with their public arguments and defaults. '
             'Copy the import, then open a worked example or jump to the implementation.</p>',
             '<label class="inline-search">' + icon('search') + '<input type="search" data-api-filter '
             'aria-label="Filter functions" placeholder="Filter by function, module or task"></label>',
             '<p class="filter-count" role="status"></p>']
-    for group, items in API.items():
+    for group, items in groupby(entries(), key=lambda entry: entry['group']):
         anchor = group.lower().replace(' ', '-')
         body.append(f'<section class="api-group"><h2 id="{anchor}">{group}</h2>')
-        for module, name, impl, text, guide in items:
-            f = definitions(impl)[name]
-            url = f'{REPO}/blob/tiny/{module_path(impl).relative_to(ROOT).as_posix()}#L{f.lineno}'
-            statement = f'from {module} import {name}'
+        for entry in items:
+            name = entry['name']
             body.append(f'''<section class="function"><h3 id="{name}"><code>{name}</code></h3>
-                <div class="import-line"><code>{statement}</code>
+                <div class="import-line"><code>{entry['statement']}</code>
                 <button data-copy aria-label="Copy import for {name}">Copy</button></div>
-                <code class="signature">{h(signature(impl, name))}</code><p>{h(text)}</p>
-                <div class="function-links"><a href="{guide}">View example {icon("arrow")}</a>
-                <a href="{url}">Source {icon("diagonal")}</a></div></section>''')
+                <code class="signature">{h(entry['signature'])}</code><p>{h(entry['description'])}</p>
+                <div class="function-links"><a href="{entry['guide']}">View example {icon("arrow")}</a>
+                <a href="{entry['source']}">Source {icon("diagonal")}</a>
+                <a href="api/{name}.md">Markdown</a></div></section>''')
         body.append('</section>')
     return ''.join(body)

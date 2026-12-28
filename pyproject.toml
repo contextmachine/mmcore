@@ -11,10 +11,34 @@ build-backend = "poetry.core.masonry.api"
 [tool.poetry]
 name = "mmcore"
 version = "0.63.4"
-description = "mmcore"
+description = "Python CAD geometry for NURBS and rational Bézier curves, surfaces, intersections, closest points and STEP export."
+keywords = ["cad", "nurbs", "bezier", "computational-geometry", "surface-intersection"]
+documentation = "https://contextmachine.github.io/mmcore/"
+repository = "https://github.com/contextmachine/mmcore"
 authors = ["Andrew Astakhov <sthv.developer@gmail.com>", ]
 license = "Apache License Version 2.0"
 readme = "README.md"
+
+# Source builds regenerate the same offline manual without Pandoc.
+exclude = ["mmcore/_docs.zip"]
+include = [
+    { path = "mmcore/_docs.zip", format = "wheel" },
+    { path = "pages/*.py", format = "sdist" },
+    { path = "pages/_revision.txt", format = "sdist" },
+    { path = "pages/content/*.md", format = "sdist" },
+    { path = "pages/models/*.json", format = "sdist" },
+    { path = "docs/ARCHITECTURE.md", format = "sdist" },
+    { path = "docs/*_algorithm.md", format = "sdist" },
+    { path = "docs/bezier_*.md", format = "sdist" },
+    { path = "docs/general_ssx.md", format = "sdist" },
+    { path = "docs/nurbs_intersections.md", format = "sdist" },
+    { path = "docs/nurbs-bestiary.svg", format = "sdist" },
+    { path = "docs/intersection_benchmarks.json", format = "sdist" },
+    { path = ".agents/skills/mmcore/SKILL.md", format = "sdist" },
+]
+
+[tool.poetry.urls]
+"Agent documentation" = "https://contextmachine.github.io/mmcore/llms.txt"
 
 [tool.poetry.dependencies]
 python = ">=3.9,<4.0"

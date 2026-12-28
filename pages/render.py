@@ -44,7 +44,7 @@ def source_text(page):
     return re.sub(r'\A# .+?\n', '', text).strip() + '\n'
 
 
-def url_for(url):
+def url_for(url, *, check_source=True):
     if url.startswith(('https://github.com/contextmachine/mmcore/blob/tiny/docs/',
                        'https://raw.githubusercontent.com/contextmachine/mmcore/tiny/docs/')):
         url = url.split('/tiny/docs/', 1)[1]
@@ -55,6 +55,9 @@ def url_for(url):
     fragment = '#' + value.fragment if value.fragment else ''
     if name in ART + DATA:
         return 'assets/' + name + fragment
+    if name in ('llms.txt', 'llms-full.txt', 'api.json', 'cases.json', 'skills/mmcore/SKILL.md') or (
+            name.endswith('.md') and (name[:-3] in BY_SLUG or name.startswith(('api/', 'cases/')))):
+        return url
     if name == '../README.md':
         return README_LINKS[value.fragment] if value.fragment else 'index.html'
     if name == 'nurbs_intersections.md' and value.fragment in ('performance', 'reproduce-the-runs'):
@@ -64,9 +67,9 @@ def url_for(url):
     if name.endswith('.html') and (name[:-5] in BY_SLUG or name[5:-5] in CASE_NOTES):
         return url
     source = posixpath.normpath(posixpath.join('docs', name))
-    if source.startswith(('../', '/')) or not (ROOT / source).exists():
+    if source.startswith(('../', '/')) or (check_source and not (ROOT / source).exists()):
         raise ValueError(f'Unresolved link {url}')
-    kind = 'tree' if (ROOT / source).is_dir() else 'blob'
+    kind = 'tree' if name.endswith('/') or (ROOT / source).is_dir() else 'blob'
     return f'{REPO}/{kind}/tiny/{source}{fragment}'
 
 
@@ -104,6 +107,7 @@ def markdown(text):
     out = re.sub(r' (href|src)="([^"]+)"',
                  lambda m: f' {m[1]}="{html.escape(url_for(html.unescape(m[2])), quote=True)}"', out)
     out = re.sub(r'<div class="sourceCode" id="cb\d+">.*?</pre></div>', block, out, flags=re.S)
+    out = re.sub(r'<pre class="text"><code>.*?</code></pre>', lambda m: codebox(m[0], 'Text'), out, flags=re.S)
     out = re.sub(r'<pre><code>(.*?)</code></pre>', r'<pre class="tree"><code>\1</code></pre>', out, flags=re.S)
     out = re.sub(r'<colgroup>.*?</colgroup>', '', out, flags=re.S)
     out = re.sub(r'<table(?: [^>]*)?>(.*?)</table>',

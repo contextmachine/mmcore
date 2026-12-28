@@ -11,7 +11,9 @@ Bézier and NURBS geometry, intersect curves and surfaces, and recover the
 parameters of each intersection on the original inputs. The solvers use
 NumPy arrays and compiled Cython, C and C++ kernels.
 
-**[Read the documentation](https://contextmachine.github.io/mmcore/)**
+**[Read the documentation](https://contextmachine.github.io/mmcore/)** ·
+[Agent guide](https://contextmachine.github.io/mmcore/agents.html) ·
+[Markdown index](https://contextmachine.github.io/mmcore/llms.txt)
 
 ## A NURBS intersection bestiary
 
@@ -35,6 +37,24 @@ C and C++17 compilers. A Linux image is also available for AMD64 and ARM64.
 ```sh
 docker pull ghcr.io/contextmachine/mmcore:tiny
 ```
+
+## Use mmcore with a coding agent
+
+Search the installed version's guides, inspect a Python signature, or
+retrieve a reproducible NURBS intersection. These commands work offline
+in mmcore 0.64.0 and later.
+
+```sh
+python -m mmcore.docs search "surface intersection"
+python -m mmcore.docs show nurbs_ssx
+python -m mmcore.docs example n14
+```
+
+The [mmcore skill](https://github.com/contextmachine/mmcore/tree/tiny/.agents/skills/mmcore)
+covers solver choice, tolerances and geometric checks. The
+[API index](https://contextmachine.github.io/mmcore/api.json) and
+[recorded cases](https://contextmachine.github.io/mmcore/cases.json)
+are also available as JSON.
 
 ## Slice a cylinder
 

@@ -165,26 +165,52 @@
     }
   });
 
-  for (const button of $$('[data-copy]')) {
-    const code = $('code', button.closest('.codebox,.import-line,.terminal'));
+  async function loadMarkdown(path) {
+    const response = await fetch(path);
+    if (!response.ok) throw Error(response.status);
+    const text = await response.text();
+    if (!text.startsWith('# ')) throw Error('Expected Markdown');
+    return text;
+  }
+
+  for (const button of $$('[data-copy],[data-copy-markdown]')) {
+    const path = button.dataset.copyMarkdown;
+    if (path && !navigator.clipboard?.writeText) continue;
+    button.hidden = false;
+    const code = path ? null : $('code', button.closest('.codebox,.import-line,.terminal'));
     const original = button.innerHTML;
     const label = button.getAttribute('aria-label');
+    const title = button.title;
     let timer;
     button.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(code.textContent.trimEnd());
+        if (path && window.ClipboardItem && navigator.clipboard.write) {
+          // Begin the clipboard write during the user gesture, before fetching.
+          const content = loadMarkdown(path).then(s => new Blob([s], {type:'text/plain'}));
+          await navigator.clipboard.write([new ClipboardItem({'text/plain': content})]);
+        } else {
+          await navigator.clipboard.writeText(path ? await loadMarkdown(path) : code.textContent.trimEnd());
+        }
         button.innerHTML = button.classList.contains('tool') ?
           '<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 12 5 5L20 6"/></svg>' :
           'Copied';
         button.classList.add('copied');
         button.setAttribute('aria-label', 'Copied');
+        button.title = 'Copied';
         clearTimeout(timer);
         timer = setTimeout(() => {
           button.innerHTML = original;
           button.classList.remove('copied');
           button.setAttribute('aria-label', label);
+          button.title = title;
         }, 1550);
       } catch {
+        if (path) {
+          button.title = 'Open the Markdown link to copy manually';
+          button.setAttribute('aria-label', button.title);
+          button.closest('.markdown-tools').querySelector('a').focus();
+          return;
+        }
         const range = document.createRange();
         range.selectNodeContents(code);
         const selection = window.getSelection();

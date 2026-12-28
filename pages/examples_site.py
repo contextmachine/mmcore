@@ -131,14 +131,21 @@ def viewer(key, *, home=False):
     </div>'''
 
 
-def replay(key):
+def replay(key, *, standalone=False):
     common = '''import json
 from pathlib import Path
 import numpy as np
 from mmcore.construction import NURBSSurfaceTuple
 '''
+    raw = f'Path("{key}.json").read_text()'
+    if standalone:
+        # Embed only the inputs. The result should come from the user's solver.
+        data = read_model(key)
+        inputs = {k: data[k] for k in ('curve', 'surfaces', 'tol', 'atol') if k in data}
+        raw = repr(json.dumps(inputs, separators=(',', ':')))
+        common = common.replace('from pathlib import Path\n', '')
     load = f'''
-data = json.loads(Path("{key}.json").read_text())
+data = json.loads({raw})
 
 def unpack(record):
     return {{k: np.asarray(v) if isinstance(v, list) else v

@@ -1,6 +1,8 @@
 .idea/
 data/
-docs/
+docs/superpowers/
+docs/RESTRUCTURE.md
+docs/ssx_*benchmark*.json
 dist/
 build/
 Writerside/
@@ -25,7 +27,7 @@ build.sh
 push.sh
 run.sh
 test.sh
-docs
+/mmcore/_docs.zip
 /tests/logs/
 
 /.cadence/

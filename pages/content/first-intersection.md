@@ -27,7 +27,9 @@ appears once, at `(5/6, 0.5)`.
 | `stuv[i, :2]` | The position `(s, t)` on the cylinder |
 | `stuv[i, 2:]` | The position `(u, v)` on the plane |
 
-Keep both parameter samples at the seam. Interpolating directly between
+Keep both parameter samples at the seam. A closing row can repeat the
+first row, so [check both parameter limits](surface-surface.html#read-a-branch).
+Interpolating directly between
 the two cylinder parameters would take the long way around the wall.
 [Inspect the vertices](case-section.html) to follow the correspondence.
 

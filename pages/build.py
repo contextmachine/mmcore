@@ -3,9 +3,9 @@ from html import escape as h
 import json
 from pathlib import Path
 import shutil
-import statistics
 import tempfile
 
+from agent_docs import benchmark_rows, write_site
 from catalog import (ART, DATA, DOCS, HOME, LEGACY, PAGES, PAGES_LIST, REPO, ROOT,
                      SECTION, SITE, VERSION, Page)
 from examples_site import card, case_page, collection, gallery, read_model, viewer, write_drawings
@@ -57,14 +57,9 @@ def home():
 
 
 def measured_cases():
-    data = json.loads((DOCS / 'intersection_benchmarks.json').read_text(encoding='utf-8'))
-    releases = tuple(data['commits'])
-    if releases != ('0.61.0', '0.62.0', '0.63.0'):
-        raise ValueError('Update the benchmark comparison to match the recorded releases')
+    releases, records = benchmark_rows()
     rows = []
-    for key, c in data['general_ssx']['cases'].items():
-        times = [statistics.median(c[v]['solve_ms']) for v in releases]
-        ratio = times[0] / times[-1]
+    for key, times, ratio in records:
         name = f'<a href="case-{key}.html">{h(key)}</a>' if key in collection() else h(key)
         rows.append(f'<tr><th scope="row">{name}</th>' +
                     ''.join(f'<td data-value="{v}">{v:,.2f}</td>' for v in times) +
@@ -148,6 +143,7 @@ def build(destination):
         search.append([item['code'] + ' · ' + entry.title, entry.url, 'Bestiary',
                        entry.description, ' '.join(item['tags'])])
     (assets / 'search.json').write_text(json.dumps(search, separators=(',', ':'), ensure_ascii=False), encoding='utf-8')
+    write_site(destination)
     missing = Page('404', 'Not found', 'Page not found', 'Find your way back to the current documentation.')
     (destination / '404.html').write_text(shell(missing, '''<div class="frame portal missing">
         <div class="eyebrow">404</div><h1>Page not found</h1>

@@ -115,6 +115,12 @@ svg,img{vertical-align:middle}
 .footer .frame>div{gap:15px}
 .footer .brand img{width:122px}
 .footer nav{gap:24px;flex-wrap:wrap}
+.markdown-tools{display:inline-flex;align-items:center;gap:4px;font-size:.84rem;color:var(--muted)}
+.markdown-tools .tool{width:30px;height:30px}
+.toc .markdown-tools{margin-top:5px}
+.toc .markdown-tools a{border:0;padding:4px 0}
+.markdown-tools a:hover{color:var(--text);text-decoration:underline}
+.markdown-tools button.copied{color:var(--accent)}
 .footer a:hover,.source:hover,.return-link:hover,.function-links a:hover,.gallery-end a:hover{color:var(--text)}
 .version{font:.78rem var(--mono)}
 /* Article layout */
@@ -166,6 +172,7 @@ math{font-size:1.085em}
 .tree,.codebox pre{overflow:auto;tab-size:4;padding:19px 21px;line-height:1.65}
 .tree,.codebox code{font:400 .86rem/1.65 var(--mono);color:var(--code-text);word-spacing:normal}
 .codebox pre{margin:0;white-space:pre}
+.codebox pre.text{white-space:pre-wrap;overflow-wrap:anywhere}
 .codebar{display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 20px;background:var(--surface);border-bottom:1px solid var(--line);min-height:39px;color:var(--muted);font:.75rem var(--mono)}
 .codebar button,.import-line button{font:500 .8rem var(--sans);color:var(--muted);padding:6px 10px;border-radius:3px;flex-shrink:0}
 .codebar button:hover,.import-line button:hover{color:var(--text);background:var(--raised)}
@@ -212,7 +219,7 @@ td[style*="right"]{white-space:nowrap;min-width:auto}
 .import-line{margin:10px 0 16px;padding:7px 8px 7px 12px;gap:10px}
 .prose .import-line code{background:none;padding:0;font-size:.8rem;color:var(--code-text)}
 .prose .signature{display:block;border-radius:0;background:none!important;color:var(--accent)!important;padding:0!important;line-height:1.68;margin-bottom:12px}
-.function-links{gap:20px}
+.function-links{gap:6px 20px;flex-wrap:wrap}
 .function-links a{font-size:.84rem;text-decoration:none!important}
 .function-links .icon{width:14px}
 .benchmark-table{max-height:65vh;overflow:auto}

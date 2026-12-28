@@ -57,7 +57,12 @@ jobs:
         run: poetry install --no-interaction --no-root
 
       - name: Poetry build
-        run: poetry build
+        run: |
+          git rev-parse HEAD > pages/_revision.txt
+          poetry build
+
+      - name: Verify the offline documentation in the wheel
+        run: python pages/check_wheel.py dist/*.whl
 
       - name: Repair Linux wheels for PyPI
         if: runner.os == 'Linux'

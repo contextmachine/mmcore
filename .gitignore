@@ -40,3 +40,5 @@ __pycache__/
 /*.pstat
 /claude-*.txt
 tests/*.pkl
+/mmcore/_docs.zip
+/pages/_revision.txt

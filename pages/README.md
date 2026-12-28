@@ -46,6 +46,29 @@ they determine deep links and the README sections used by the builder.
 `reference.py` selects the public imports and reads their signatures
 from the checked-out Python source.
 
+## Agent and offline editions
+
+[`agent_docs.py`](agent_docs.py) renders Markdown from the expanded chapters
+before Pandoc runs. It also reads the API entries, benchmark rows, skill and
+recorded examples. Each HTML page links to Markdown and to `llms.txt`.
+`llms-full.txt` combines the manual without duplicating per-symbol pages
+or inlining the arrays. The JSON indexes `api.json` and `cases.json` identify
+the release and source revision when available.
+
+The wheel build packages the same content in `mmcore/_docs.zip`. Only the
+standard library is needed to generate or search it. Source archives include
+the inputs used to regenerate the bundle. Release workflows record the
+commit in `pages/_revision.txt` before packaging so source installs can
+link to the right revision without a Git checkout. Editable checkouts
+read the live sources. To test a wheel without installing it, run
+`python pages/check_wheel.py dist/*.whl` with a single wheel in `dist`.
+
+The [skill](../.agents/skills/mmcore/SKILL.md) and [repository instructions](../AGENTS.md)
+point to the installed manual. [Context7](../context7.json) reads the root
+README and selected source guides. Keep unexpanded templates, historical
+designs and internal review notes outside the index. See the
+[agent guide](content/agents.md) for retrieval and replay examples.
+
 ## Refresh recorded examples
 
 The model files are recorded results. The browser evaluates the surface

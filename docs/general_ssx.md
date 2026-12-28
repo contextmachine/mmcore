@@ -37,6 +37,12 @@ stuv, xyz = branch.curve
 for surface, params in ((wall, stuv[:, :2]), (plane, stuv[:, 2:])):
     points = [evaluate_nurbs_surface(surface, a, b, d_order=0)["S"] for a, b in params]
     assert np.max(np.linalg.norm(points - xyz, axis=1)) <= tol
+
+# This section crosses the cylinder seam. Inspect both parameter limits.
+s = stuv[:, 0]
+seam = [s.argmin(), s.argmax()]
+np.testing.assert_allclose(s[seam], [0.0, 1.0], atol=1e-10)
+assert np.linalg.norm(xyz[seam[0]] - xyz[seam[1]]) <= tol
 ```
 
 `branch.curve` holds two synchronized arrays, `stuv` of shape `(N, 4)` and
@@ -47,6 +53,8 @@ against both sources.
 
 **At the seam**, `(s, t) = (0, 0.75)` and `(1, 0.75)` both map to
 `(1, 0, 0.5)`. On the plane that point has `(u, v) = (5/6, 0.5)`.
+The final row can repeat the first to close the polyline. Looking only
+at those two rows would miss the `s = 1` sample in this example.
 Keep the paired rows. Interpolating directly from `s = 1` to `s = 0`
 would send the path around the cylinder. Split the parameter trace at
 the seam or unwrap that coordinate before interpolation.

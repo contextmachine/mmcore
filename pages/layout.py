@@ -77,9 +77,18 @@ def sidebar(page):
     return ''.join(out)
 
 
-def footer():
+def markdown_tools(page):
+    return f'''<div class="markdown-tools">
+        <a href="{page.slug}.md">Markdown</a>
+        <button type="button" class="tool" data-copy-markdown="{page.slug}.md" aria-label="Copy as Markdown"
+                title="Copy as Markdown" hidden>{icon("copy")}</button></div>'''
+
+
+def footer(page):
+    tools = '' if page.slug == '404' else markdown_tools(page)
     return f'''<footer class="footer"><div class="frame"><div>{brand()}<a class="version" href="{PYPI}">v{VERSION}</a></div>
-        <nav aria-label="Footer"><a href="architecture.html">Development</a><a href="{REPO}">GitHub</a>
+        <nav aria-label="Footer">{tools}<a href="agents.html">For agents</a><a href="llms.txt">llms.txt</a>
+        <a href="architecture.html">Development</a><a href="{REPO}">GitHub</a>
         <a href="{PYPI}">PyPI</a><a href="{REPO}/blob/tiny/LICENSE">Apache 2.0</a></nav></div></footer>'''
 
 
@@ -87,7 +96,9 @@ def shell(page, body, *, viewer=False, error=False):
     title = page.title + (' · mmcore' if page != HOME else '')
     canonical = SITE + ('' if page == HOME else page.url)
     meta = ('<meta name="robots" content="noindex">' if error
-            else f'<link rel="canonical" href="{canonical}">')
+            else f'''<link rel="canonical" href="{canonical}">
+  <link rel="alternate" type="text/markdown" href="{page.slug}.md">
+  <link rel="describedby" type="text/plain" href="llms.txt">''')
     base = f'<base href="{SITE}">' if error else ''
     scripts = '<script src="assets/viewer.js" defer></script>' if viewer else ''
     return f'''<!doctype html>
@@ -123,7 +134,7 @@ def shell(page, body, *, viewer=False, error=False):
     <div class="search-tips"><span>↑ ↓ Navigate</span><span>↵ Open</span><span>Esc Close</span></div>
   </dialog>
   <main id="content">{body}</main>
-  {footer()}
+  {footer(page)}
 </body>
 </html>
 '''
@@ -161,5 +172,5 @@ def article(page, body, source=None):
         <div class="end-source">{source_link}</div>
         {nav}
       </article>
-      <nav class="toc" aria-label="On this page">{toc}{source_link}</nav>
+      <nav class="toc" aria-label="On this page">{toc}{source_link}{markdown_tools(page)}</nav>
     </div>''')

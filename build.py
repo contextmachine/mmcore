@@ -1,4 +1,5 @@
 import platform
+import subprocess
 import sys
 import os
 sys.path.append(os.getcwd())
@@ -308,6 +309,7 @@ compiler_directives["embedsignature.format"] = 'python'
 
 if __name__ == "__main__":
     print(logo)
+    subprocess.run([sys.executable, "-IB", "pages/agent_docs.py", "mmcore/_docs.zip"], check=True)
     ext_modules = cythonize(
         cython_extensions,
         nthreads=os.cpu_count(),

@@ -1,0 +1,4 @@
+interface:
+  display_name: "mmcore"
+  short_description: "Build and intersect NURBS geometry in Python"
+  default_prompt: "Use $mmcore to intersect two NURBS surfaces and check the returned curves against both inputs."

@@ -1,13 +1,44 @@
 from dataclasses import dataclass
 from pathlib import Path
-import tomllib
+import re
+import subprocess
 
 PAGES = Path(__file__).resolve().parent
 ROOT = PAGES.parent
 DOCS = ROOT / 'docs'
 SITE = 'https://contextmachine.github.io/mmcore/'
 REPO = 'https://github.com/contextmachine/mmcore'
-VERSION = tomllib.loads((ROOT / 'pyproject.toml').read_text())['tool']['poetry']['version']
+
+
+def source_version():
+    # The offline edition also builds on Python 3.9/3.10, before tomllib.
+    project = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
+    try:
+        import tomllib
+    except ImportError:
+        section = project.split('[tool.poetry]', 1)[1].split('\n[', 1)[0]
+        return re.search(r'^version\s*=\s*"([^"]+)"', section, re.M)[1]
+    return tomllib.loads(project)['tool']['poetry']['version']
+
+
+def source_revision():
+    stamp = PAGES / '_revision.txt'
+    if (ROOT / '.git').exists():
+        try:
+            return subprocess.check_output(
+                ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True, stderr=subprocess.DEVNULL
+            ).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    if stamp.is_file():
+        value = stamp.read_text(encoding='ascii').strip()
+        if re.fullmatch('[a-f0-9]{40}', value):
+            return value
+    return None
+
+
+VERSION = source_version()
+REVISION = source_revision()
 PYPI = f'https://pypi.org/project/mmcore/{VERSION}/'
 ART = ('nurbs-bestiary.svg', 'ssx-section.svg', 'ssx-examples.svg', 'csx-overlaps.svg', 'ssx-case14.svg')
 DATA = ('intersection_benchmarks.json', 'bezier_implicit_benchmark.json')
@@ -35,13 +66,13 @@ GROUPS = {
     ],
     'Modeling': [
         Page('geometry', 'Curves and surfaces', 'Curves and surfaces',
-             'Create NURBS control grids, evaluate points and derivatives, and insert knots.'),
+             'Create NURBS curves and surfaces from control points, evaluate derivatives and insert knots.'),
         Page('closest-points', 'Closest points', 'Closest points',
-             'Find isolated minima and sets of equally close points on curves and surfaces.'),
+             'Find the minimum distance to a curve or surface, including sets of equally close points.'),
         Page('planar-geometry', 'Planar geometry', 'Planar geometry',
-             'Intersect circles, project points onto planes and combine planar regions.'),
+             'Intersect circles, project points onto planes and perform 2D Boolean operations on planar regions.'),
         Page('mesh', 'Meshes and STEP', 'Meshes and STEP',
-             'Combine indexed triangles, recover the original meshes and export NURBS surfaces.'),
+             'Export NURBS surfaces to STEP for CAD exchange. Combine and split indexed triangle meshes.'),
         Page('bezier-implicit', 'Implicit fields', 'Signed Bézier fields',
              'Build a reusable signed evaluator for a rational Bézier patch and interpret its error bound.',
              'bezier_implicit.md'),
@@ -51,7 +82,7 @@ GROUPS = {
              'Choose tolerances, work in source knot domains and handle contacts across spans.',
              'nurbs_intersections.md'),
         Page('curve-curve', 'Curve–curve', 'Curve–curve intersection',
-             'Distinguish isolated contacts and paired intervals in curve–curve intersection (CCX).',
+             'Intersect two NURBS curves (CCX). Distinguish tolerance contacts and reversed overlaps.',
              'ccx_v4_algorithm.md'),
         Page('curve-surface', 'Curve–surface', 'Bézier curve–surface intersection',
              'Understand bounded curve–surface intersection (CSX), implicit clipping and tangency.',
@@ -60,12 +91,14 @@ GROUPS = {
              'Follow the bounded parametric search for isolated roots, overlaps and free parameters.',
              'csx_v4_algorithm.md'),
         Page('surface-surface', 'Surface–surface', 'Surface–surface intersection',
-             'Read SSX branches, track parameter seams and handle points, singularities and overlap regions.',
+             'Intersect two NURBS surfaces (SSX). Recover paired UV traces across seams and handle points, singularities and overlaps.',
              'general_ssx.md'),
     ],
     'Resources': [
         Page('api', 'API reference', 'API reference',
              'Look up Python imports, signatures, tolerances and return values for common geometry operations.'),
+        Page('agents', 'For agents', 'Documentation for agents',
+             'Search the version installed in your Python environment, retrieve a single API entry or replay a CAD case offline.'),
         Page('bestiary', 'Intersection bestiary', 'Intersection bestiary',
              'Explore 20 interactive examples of NURBS surface and curve intersections.'),
         Page('benchmarks', 'Benchmarks', 'Intersection benchmarks',
@@ -79,7 +112,7 @@ GROUPS = {
     ],
 }
 HOME = Page('index', 'Home', 'mmcore documentation',
-            'Python tools for NURBS and rational Bézier geometry. Build, evaluate and intersect curves and surfaces.')
+            'Python computational geometry for CAD. Build, evaluate and intersect NURBS and rational Bézier curves and surfaces.')
 PAGES_LIST = [page for group in GROUPS.values() for page in group]
 BY_SLUG = {page.slug: page for page in PAGES_LIST + [HOME]}
 SECTION = {p.slug: group for group, pages in GROUPS.items() for p in pages}

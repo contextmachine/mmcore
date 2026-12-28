@@ -33,7 +33,7 @@ np.testing.assert_array_equal(parts[1]["position"], b["position"])
 np.testing.assert_array_equal(parts[1]["faces"], b["faces"])
 ```
 
-In @VERSION@, `split_mesh` unpacks its first argument as two arrays.
+`split_mesh` unpacks its first argument as two arrays.
 Pass the pair shown here. Passing the dictionary directly would unpack
 its string keys. Fusing alone does not weld edges, compute a Boolean
 union or remove duplicate faces.
