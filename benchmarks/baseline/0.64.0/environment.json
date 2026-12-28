@@ -1,0 +1,40 @@
+{
+  "hardware": "Apple M4 Max, 16 CPU cores, 128 GiB",
+  "os": "macOS 26.6.1 arm64",
+  "mmcore": {
+    "version": "0.64.0",
+    "revision": "844319438805f7c8d9ef239c4b79a2fddf84d2ee",
+    "source": "clean archive, local native build",
+    "python": "3.14.6",
+    "numpy": "2.5.0",
+    "scipy": "1.18.0"
+  },
+  "smlib": {
+    "source": "NVIDIA-Omniverse/usd-brep",
+    "revision": "c9c5979f04cea8c38213004d4f04df0dcfb40d05",
+    "bridge": "local pybind11 _smlib_bridge",
+    "bridge_source_sha256": "7ea860ff316e7ab6356f2a30bf341203d88685644525eb55eb5af90ba358fbd7",
+    "python": "3.14.6",
+    "numpy": "2.5.0"
+  },
+  "occt": {
+    "version": "8.0.1",
+    "binding": "pythonocc-core 8.0.1.2",
+    "origin": "conda-forge",
+    "python": "3.13.18",
+    "numpy": "2.5.5"
+  },
+  "peers": {
+    "geomdl": "5.5.1",
+    "splipy": "1.10.1",
+    "rhino3dm": "9.2.0",
+    "python": "3.13.9",
+    "numpy": "2.5.5"
+  },
+  "env": {
+    "OMP_NUM_THREADS": 1,
+    "OPENBLAS_NUM_THREADS": 1,
+    "MKL_NUM_THREADS": 1,
+    "VECLIB_MAXIMUM_THREADS": 1
+  }
+}
