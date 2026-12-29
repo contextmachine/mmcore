@@ -12,7 +12,7 @@ constexpr int PathDegree = 3;
 constexpr int PathTerms = 2 * MaxDegree * PathDegree + 1;
 constexpr int ResidualTerms = PathTerms + MaxDegree;
 constexpr int Samples = 65;
-enum Kind { Unknown, Empty, Corner, Arc };
+enum Kind { Unknown, Empty, Corner, Arc, Crossing, Attachment, Connector };
 struct End {
     double t, u, v;
 };
@@ -68,8 +68,9 @@ bool clip(const Net &cc, const Net &ss, double pad, Box &b, int count) {
 // A is a fixed left inverse of the midpoint tangents. For any two surface
 // points within tol of C(t), the absolute UV difference d on the clipped
 // rectangle satisfies (I - M)d <= 2 tol ||A|| (row by row), M >= |I - A DS|.
-// Require ||M||_inf < 1. This proves injectivity and gives a nonnegative
-// inverse, so we can bound d separately in u and v.
+// In two dimensions, positive diagonal and determinant of I - M
+// suffice for a nonnegative inverse. This also handles long, thin
+// rectangles whose two coordinates have very different scales.
 double sheet_limit(const Net &s, const Box &bnd, double tol) {
     V a, b, normals[3], inv[3];
     evaluate(s, .5, .5, a, b);
@@ -83,7 +84,7 @@ double sheet_limit(const Net &s, const Box &bnd, double tol) {
         Axis v(s, inv[i]);
         for (int j = 0; j < 2; ++j)
             m[i][j] = (I(double(i == j)) - v.deriv(j)).mag();
-        if (up(m[i][0] + m[i][1]) >= 1.)
+        if (m[i][i] >= 1.)
             return 0.;
         radius[i] = up(2. * tol * length_bound({inv[i][0], inv[i][1], inv[i][2]}));
     }
@@ -214,21 +215,28 @@ double bound(const Net &c, const Net &s, const double *u, const double *v, doubl
     return residual_bound(coefficients, d + c.m - 1, limit, 0, work);
 }
 
-bool step(V r, V x, V y, double &u, double &v) {
+int trial_step(V r, V x, V y, double &u, double &v) {
     double a = dot(x, x), b = dot(x, y), c = dot(y, y);
     double det = a * c - b * b;
     if (!(det > 1.e-12 * a * c))
-        throw Abort{Unresolved};
+        return -1;
     double dx = dot(x, r), dy = dot(y, r);
     double du = (c * dx - b * dy) / det, dv = (a * dy - b * dx) / det;
     u += du;
     v += dv;
     if (!(abs(u) <= 2. && abs(v) <= 2.))
-        throw Abort{Unresolved};
+        return -1;
     return max(abs(du), abs(dv)) < 2.e-14;
 }
 
-bool project_uv(const Net &c, const Net &s, End &a, double tol) {
+bool step(V r, V x, V y, double &u, double &v) {
+    int status = trial_step(r, x, y, u, v);
+    if (status < 0)
+        throw Abort{Unresolved};
+    return status > 0;
+}
+
+bool project_uv(const Net &c, const Net &s, End &a, double tol, bool bounded = false) {
     V x, y;
     V p = evaluate(c, a.t, 0, x, y);
     for (int k = 0; k < 12; k++) {
@@ -238,7 +246,7 @@ bool project_uv(const Net &c, const Net &s, End &a, double tol) {
         if (k == 11)
             return false;
     }
-    if (!(a.u >= -1.e-10 && a.u <= 1. + 1.e-10 && a.v >= -1.e-10 && a.v <= 1. + 1.e-10))
+    if (!bounded && !(a.u >= -1.e-10 && a.u <= 1. + 1.e-10 && a.v >= -1.e-10 && a.v <= 1. + 1.e-10))
         return false;
     a.u = max(0., min(1., a.u));
     a.v = max(0., min(1., a.v));
@@ -277,12 +285,20 @@ void controls(double a, double b, double c, double d, double *p) {
     p[1] = 3 * b - 1.5 * c - (5 * a - 2 * d) / 6.;
     p[2] = 3 * c - 1.5 * b - (5 * d - 2 * a) / 6.;
 }
-bool uv_path(const Net &c, const Net &s, const Box &region, double tol, Result &out) {
+bool uv_path(const Net &c, const Net &s, const Box &region, double tol, Result &out, bool bounded = false) {
     End a = out.a, z = out.b;
     End b{(a.t * 2. + z.t) / 3., (a.u * 2. + z.u) / 3., (a.v * 2. + z.v) / 3.};
     End d{(a.t + z.t * 2.) / 3., (a.u + z.u * 2.) / 3., (a.v + z.v * 2.) / 3.};
-    if (!project_uv(c, s, b, tol) || !project_uv(c, s, d, tol))
+    if (!project_uv(c, s, b, tol, bounded) || !project_uv(c, s, d, tol, bounded))
         return false;
+    if (bounded) {
+        // Prefer a boundary witness if both ends use that edge. The
+        // composed Bernstein bound below still has to certify it.
+        if (a.u == z.u && (a.u == 0. || a.u == 1.))
+            b.u = d.u = a.u;
+        if (a.v == z.v && (a.v == 0. || a.v == 1.))
+            b.v = d.v = a.v;
+    }
     double *u = out.path[0], *v = out.path[1];
     controls(a.u, b.u, d.u, z.u, u);
     controls(a.v, b.v, d.v, z.v, v);
@@ -323,15 +339,22 @@ bool uv_path(const Net &c, const Net &s, const Box &region, double tol, Result &
 // contact by a segment to the pin. The second derivative of the residual
 // on that segment bounds its departure from the chord. Require a separate
 // exclusion of exact zeros in the remainder.
-bool fringe(const Net &c, const Net &s, I t, double tol, double gap) {
-    Box b = unit();
-    b[0] = t;
-    if (!clip(c, s, tol, b, 4))
+bool fringe(const Net &c, const Net &s, I t, double tol, double gap, int &work, Box b = unit()) {
+    if (!b[0].trim(t))
         return false;
-    Net cc = c.cut(b[0], {0., 1.}), ss = s.cut(b[1], b[2]);
-    if (up(curvature(cc, false) + curvature(ss, true)) > 2. * dn(tol - gap))
-        return false;
-    return !clip(c, s, 0., b, 6);
+    for (int rounds : {1, 3}) {
+        work += rounds;
+        if (!clip(c, s, tol, b, rounds))
+            return false;
+        Net cc = c.cut(b[0], {0., 1.}), ss = s.cut(b[1], b[2]);
+        if (up(curvature(cc, false) + curvature(ss, true)) <= 2. * dn(tol - gap)) {
+            Box roots = b;
+            work += 6;
+            if (!clip(c, s, 0., roots, 6))
+                return true;
+        }
+    }
+    return false;
 }
 
 bool corner(const Net &c, const Net &s, const Box &b, const End &p, double tol) {
@@ -446,10 +469,14 @@ double save(const Net &c, const Net &s, const Frame &frame, double tol, End q, c
 }
 // These are proposals for the local certificate. A sign change need
 // not be an algebraic root. The path bound is independent of sampling.
-bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const double *knots, Result &out) {
+bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const double *knots, Result &out,
+              bool bounded = false) {
     const double *u = out.path[0], *v = out.path[1];
     Box bb = s.bounds();
     double noise = 1.e-12 * max(1. / frame.scale, norm({bb[0].width(), bb[1].width(), bb[2].width()}));
+    // The sign filter protects against spurious brackets. On a shallow
+    // crossing that threshold would stop Newton far too early in t.
+    double polish = bounded ? min(noise, 8. * std::numeric_limits<double>::epsilon()) : noise;
     End prev{};
     double prior = 0.;
     out.work += Samples;
@@ -465,6 +492,10 @@ bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const 
         V r = p - evaluate(s, q.u, q.v, a, b);
         if (i && i != Samples - 1) {
             step(r, a, b, q.u, q.v);
+            if (bounded) {
+                q.u = std::clamp(q.u, 0., 1.);
+                q.v = std::clamp(q.v, 0., 1.);
+            }
             if (!(q.u >= 0. && q.u <= 1. && q.v >= 0. && q.v <= 1.))
                 return false;
             r = p - evaluate(s, q.u, q.v, a, b);
@@ -485,10 +516,10 @@ bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const 
             End proposal{prev.t + t * (q.t - prev.t), prev.u + t * (q.u - prev.u),
                          prev.v + t * (q.v - prev.v)};
             V y{proposal.t, proposal.u, proposal.v};
-            for (int j = 0; j < 6; j++) {
+            for (int j = 0; j < (bounded ? 10 : 6); j++) {
                 V J[3], inv[3];
                 V d = residual(c, s, y, J);
-                if (norm(d) < noise || !inverse(J, inv))
+                if (norm(d) < polish || !inverse(J, inv))
                     break;
                 for (int l = 0; l < 3; l++)
                     y[l] -= dot(inv[l], d);
@@ -496,7 +527,7 @@ bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const 
                     break;
                 proposal = {y[0], y[1], y[2]};
             }
-            if (!project_uv(c, s, proposal, tol))
+            if (!project_uv(c, s, proposal, tol, bounded))
                 return false;
             save(c, s, frame, tol, proposal, {proposal.t, proposal.u, proposal.v}, out);
         }
@@ -561,10 +592,9 @@ Kind attempt(const double *curve, int k, const double *surface, int m, int n, do
     out.work += 4;
     if (!uv_path(c, s, b, tol, out))
         return Unknown;
-    out.work += 10 * ((a.t != 0.) + (z.t != 1.));
-    if (a.t != 0. && !fringe(c, s, {0., a.t}, tol, out.bound))
+    if (a.t != 0. && !fringe(c, s, {0., a.t}, tol, out.bound, out.work))
         return Unknown;
-    if (z.t != 1. && !fringe(c, s, {z.t, 1.}, tol, out.bound))
+    if (z.t != 1. && !fringe(c, s, {z.t, 1.}, tol, out.bound, out.work))
         return Unknown;
     if (!contacts(c, s, frame, tol, knots, out))
         return Unknown;

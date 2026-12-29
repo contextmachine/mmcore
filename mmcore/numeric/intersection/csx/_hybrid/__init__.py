@@ -152,7 +152,8 @@ class CSXContext:
         the interior. Here only the roots of C(t) - S(u,v) remain. A failed
         attempt is charged but contributes no partial set of roots.
         """
-        if self.last.get("fallback") != "boundary" or cap <= 0 or cells.remaining < 3 * self.probe_limit:
+        if (self.last.get("fallback") not in ("boundary", "unresolved", "work")
+                or cap <= 0 or cells.remaining < 3 * self.probe_limit):
             return None
         c, s = homogeneous(C, 2, rational), homogeneous(S, 3, rational)
         resolved = next(((p["t"], p["u"], p["v"], *radii) for p in known

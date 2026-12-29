@@ -157,6 +157,8 @@ struct Context {
     std::vector<double> coeff;
     I field;
     double pad = 0.;
+    Context(const Frame &f, Net net, double tau)
+        : frame(f), s(std::move(net)), hull(s.bounds()), tol(up(tau / frame.scale)), world_tol(tau) {}
     Context(const double *pts, int m, int n, double tau, int d, const double *c, const double *origin,
             double scale) {
         if (m < 2 || n < 2 || m > Max || n > Max || d > 12 || d < -1 || !(tau > 0 && std::isfinite(tau)))

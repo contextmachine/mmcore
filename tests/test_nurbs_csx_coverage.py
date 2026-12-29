@@ -488,3 +488,198 @@ def test_nonuniform_bilinear_weights_preserve_edge_parameter_after_clipping():
     assert [part["local_result"]["patch_edge"] for part in _parts(span)] == [(2, 0), (1, 1)]
     p, q = _evaluate_sources(c, s)(csx._overlap_ends(span))
     np.testing.assert_allclose(p, q, rtol=0.0, atol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "name,index,points,interval,pieces",
+    [
+        ("overlap3", 0, 5, (3.62808532796024, 20.65300965), 1),
+        ("overlap3", 1, 0, (5.923756842871704, 20.11190103), 21),
+        ("overlap3", 2, 14, None, 0),
+        ("overlap4", 0, 0, (91.83300275, 206.24102425), 2),
+    ],
+)
+@pytest.mark.parametrize("native", [False, True])
+def test_clipped_runs_and_regular_crossings(monkeypatch, name, index, points, interval, pieces, native):
+    c, s = _example(name, index)
+    args = (_tuple_to_nurbs(c), _tuple_to_nurbs(s)) if native else (c, s)
+
+    # Count the fallback without using machine-dependent timing thresholds.
+    def unexpected(*args, **kwargs):
+        pytest.fail("A known, resolved pair fell through to the product solver")
+
+    monkeypatch.setattr(csx, "bez_csx_v4", unexpected)
+    hits, spans, status = csx.nurbs_csx(*args, tol=0.001)
+    assert status["complete"] and not status["parameter_fibers"]
+    assert 0 < status["cells_processed"] <= status["max_cells"]
+    assert len(hits or []) == points
+    if hits:
+        params = [[p[k] for k in "tuv"] for p in hits]
+        assert np.all(np.diff(np.asarray(params)[:, 0]) > 0.0)
+        a, b = _evaluate_sources(c, s)(params)
+        np.testing.assert_allclose(a, b, rtol=0.0, atol=2.0e-12)
+        np.testing.assert_allclose(a, [p["point"] for p in hits], rtol=0.0, atol=2.0e-12)
+    if interval is None:
+        assert spans is None
+        return
+    (span,) = spans
+    assert span["t_range"] == pytest.approx(interval, abs=1.0e-11, rel=0.0)
+    assert len(_parts(span)) == pieces
+    _check_path(c, s, spans, 0.001)
+    if name == "overlap4":
+        assert span["u_range"] == (0.0, 0.0)
+        assert span["v_range"] == pytest.approx((95.18061972127082, 213.75919236571457), abs=1.0e-10, rel=0.0)
+        assert max(p["local_result"]["residual_bound"] for p in _parts(span)) < 9e-9
+    elif index == 0:
+        assert span["u_range"] == (1.0, 1.0)
+        assert hits[0]["t"] > span["t_range"][1]
+
+
+@pytest.mark.parametrize("tol,intervals", [(0.01, 1), (0.000916, 1), (0.000915, 2)])
+def test_true_tolerance_break_and_short_continuation_are_independent(tol, intervals):
+    curve, surface = _example("overlap3", 1)
+    hits, spans, status = csx.nurbs_csx(curve, surface, tol)
+    assert status["complete"] and hits is None and len(spans) == intervals
+    # The lower bound at 7.77 exceeds 0.00091538. This is separate
+    # from the small transition from the u=22 cut to a curve knot.
+    assert any(q["t_range"][0] < 7.77 < q["t_range"][1] for q in spans) == (intervals == 1)
+    parts = _parts(spans[-1])
+    index = next(i for i, p in enumerate(parts) if p["parameter_bounds"][1] == (22.0, 23.0))
+    connector = parts[index]
+    assert 0 < index < len(parts) - 1
+    before, after = parts[index - 1], parts[index + 1]
+    assert before["parameter_bounds"][0] == connector["parameter_bounds"][0]
+    assert before["local_result"]["t_range"][1] == connector["local_result"]["t_range"][0]
+    assert 0.999 < connector["local_result"]["t_range"][0] < 1.0
+    assert connector["local_result"]["t_range"][1] == 1.0
+    assert connector["parameter_bounds"][0][1] == after["parameter_bounds"][0][0]
+    assert connector["local_result"]["residual_bound"] < 2e-9
+    _check_path(curve, surface, spans, tol)
+
+
+def test_shallow_crossings_within_the_overlap_remain_available_as_contacts():
+    curve, surface = _example("overlap3", 1)
+    _, spans, status = csx.nurbs_csx(curve, surface, tol=0.001)
+    assert status["complete"]
+    # Independent reference from the planar curve and the extruded
+    # generator. Eliminate u on each span with the polynomial resultant
+    # and keep only roots inside the original (t,u,v) domain and arc.
+    expected = [
+        8.856167340016768,
+        8.858881800656764,
+        11.107552856888146,
+        11.109271202859938,
+        13.35837651182374,
+        13.360217993553286,
+        15.60890236460014,
+        15.611417959322402,
+        17.860558157153598,
+        17.861484044565664,
+    ]
+    interior = []
+    for part in _parts(spans[0]):
+        lo, hi = part["parameter_bounds"][0]
+        local = part["local_result"]
+        for contact in local["boundary_contacts"]:
+            t = contact["t"]
+            if local["t_range"][0] < t < local["t_range"][1]:
+                interior.append(lo + (hi - lo) * t)
+    np.testing.assert_allclose(sorted(interior), expected, atol=1e-7, rtol=0.0)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tighter_band_keeps_the_six_crossings_outside_the_five_overlaps(reverse):
+    c, s = _example("overlap3", 1)
+    if reverse:
+        c = c._replace(knot=-c.knot[::-1], control_points=c.control_points[::-1], weights=c.weights[::-1])
+        s = s._replace(
+            order_u=s.order_v,
+            order_v=s.order_u,
+            knot_u=s.knot_v,
+            knot_v=s.knot_u,
+            control_points=s.control_points.transpose(1, 0, 2),
+            weights=s.weights.T,
+        )
+    points, intervals, status = csx.nurbs_csx(c, s, tol=0.0005)
+    assert status["complete"] and len(intervals) == 5
+    expected = [8.8561673400, 11.1075528569, 11.1092712029, 13.3602179936, 17.8605581572, 20.1119856104]
+    np.testing.assert_allclose(sorted(abs(p["t"]) for p in points), expected, atol=1e-7, rtol=0.0)
+    assert all(p.get("certification") != "tolerance" for p in points)
+    x, y = _evaluate_sources(c, s)([[p[k] for k in "tuv"] for p in points])
+    assert np.max(np.linalg.norm(x - y, axis=1)) < 1.0e-10
+
+
+def test_shared_minimum_requires_a_positive_gap_and_a_single_surface_lift():
+    window = ((1.0, 1.0), (0.4999, 0.5001), (0.4999, 0.5001))
+    line = np.array([[0.0, 0.5, 0.0], [0.5, 0.5, 0.0]])
+    plane = np.array(_UNIT)
+    assert not csx.native.shared_minimum(line, plane, False, 0, window, 0.001)
+    line[:, 2] = 1.0e-5
+    assert csx.native.shared_minimum(line, plane, False, 0, window, 0.001)
+    # x = .5 + (u-.5)^2 - d^2 has two equally close feet.
+    d = 2.0e-5
+    folded = np.array([[[x - d * d, y, 0.0] for y in (0.0, 1.0)] for x in (0.75, 0.25, 0.75)])
+    assert not csx.native.shared_minimum(line, folded, False, 0, window, 0.001)
+
+
+@pytest.mark.parametrize("name,index", [("overlap3", 0), ("overlap3", 1), ("overlap3", 2), ("overlap4", 0)])
+def test_mixed_results_follow_reversal_rotation_and_knot_scaling(name, index):
+    c, s = _example(name, index)
+    roots, spans, original = csx.nurbs_csx(c, s, 0.001)
+    rotation = np.linalg.qr(np.random.default_rng(945).normal(size=(3, 3)))[0]
+    cr = c._replace(
+        knot=-8 * c.knot[::-1], weights=c.weights[::-1] * 4, control_points=c.control_points[::-1] @ rotation
+    )
+    sr = s._replace(
+        order_u=s.order_v,
+        order_v=s.order_u,
+        knot_u=s.knot_v * 8,
+        knot_v=s.knot_u * 8,
+        weights=s.weights.T * 2,
+        control_points=s.control_points.transpose(1, 0, 2) @ rotation,
+    )
+    hits, ranges, check = csx.nurbs_csx(cr, sr, 0.001)
+    assert check["complete"] and original["complete"]
+
+    def restore(t, u, v):
+        return (-t / 8, v / 8, u / 8)
+
+    np.testing.assert_allclose(
+        [restore(p["t"], p["u"], p["v"]) for p in reversed(hits or [])],
+        [(p["t"], p["u"], p["v"]) for p in roots or []],
+        rtol=0.0,
+        atol=1.0e-11,
+    )
+    assert len(spans or []) == len(ranges or [])
+    for r, q in zip(spans or [], reversed(ranges or [])):
+        np.testing.assert_allclose(
+            csx._overlap_ends(r), [restore(*p) for p in reversed(csx._overlap_ends(q))], rtol=0.0, atol=1.0e-11
+        )
+        assert len(_parts(q)) == len(_parts(r))
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("weights", [1.0, 1.25])
+@pytest.mark.parametrize(
+    "z,roots",
+    [
+        ((1e-7, 1e-7, 0.1000001), []),
+        ((1e-7, 1e-7, -0.0999999), [0.001]),
+        ((2e-5, -0.00148, 0.09702), [0.01, 0.02]),
+    ],
+)
+def test_tangent_departure_does_not_consume_distinct_crossings(reverse, weights, z, roots):
+    # The first piece follows a plane. The second may turn away or
+    # cross it once or twice. A geometric weight progression changes
+    # only the speed. Reverse it to exercise the other attachment end.
+    p = np.array([[0.1 + 0.2 * i, 0.5, h] for i, h in enumerate((z[0], z[0], *z))])
+    w = weights ** np.arange(5)
+    c = NURBSCurveTuple(3, np.repeat([0.0, 1.0, 2.0], [3, 2, 3]), p, w)
+    ts = [1.0 + x / (weights + (1.0 - weights) * x) for x in roots]
+    if reverse:
+        c = c._replace(control_points=p[::-1].copy(), weights=w[::-1].copy())
+        ts = [2.0 - x for x in reversed(ts)]
+    hits, spans, status = csx.nurbs_csx(c, _patch(_UNIT), tol=1.0e-4)
+    assert status["complete"] and len(spans) == 1
+    assert spans[0]["t_range"] == ((1.0, 2.0) if reverse else (0.0, 1.0))
+    np.testing.assert_allclose([p["t"] for p in hits or []], ts, rtol=0.0, atol=1.0e-10)

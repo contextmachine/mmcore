@@ -3,7 +3,7 @@
 #include "interval.hpp"
 
 namespace mmcore::csx {
-H grad_h(const Net &a, int axis, bool mid) {
+H grad_h(const Net &a, int axis, bool at_point, I at_u = .5, I at_v = .5) {
     int u = a.m - (axis == 0), v = a.n - (axis == 1);
     int d = axis ? v : u;
     Net g{u, v, std::vector<H>(u * v)};
@@ -17,7 +17,7 @@ H grad_h(const Net &a, int axis, bool mid) {
                 hull[k].grow(r);
             }
         }
-    return mid ? g.midpoint() : hull;
+    return at_point ? g.value(at_u, at_v) : hull;
 }
 H second_h(const Net &a, int u, int v) {
     int dx = u == 0 ? a.n : 1, dy = v == 0 ? a.n : 1;

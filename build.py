@@ -93,7 +93,7 @@ cython_extensions = [
     Extension(
         "mmcore.numeric.intersection.csx._hybrid.native",
         [f"{csx_dir}/native.pyx"],
-        depends=[f"{csx_dir}/{name}.hpp" for name in ("interval", "field", "contact", "search", "overlap", "edge")],
+        depends=[f"{csx_dir}/{name}.hpp" for name in ("interval", "field", "contact", "search", "overlap", "edge", "span")],
         language="c++",
         define_macros=[("NOMINMAX", "1")] if sys.platform == "win32" else [],
         extra_compile_args=cpp_compile_args + compile_args + strict_fp_args,

@@ -6,6 +6,7 @@ from copy import deepcopy
 
 import numpy as np
 
+from mmcore.nurbs import _core
 from mmcore.nurbs._nurbs_eval import (
     nurbs_interval,
     _find_span_linear,
@@ -1054,6 +1055,15 @@ def subdivide_surface(surface:BSplineSurfaceTuple|NURBSSurfaceTuple, u:float, v:
 
 def _bezier_extraction(knots, order, count):
     knots = np.asarray(knots, dtype=float)
+    if (knots.ndim == 1 and knots.flags.c_contiguous and knots.flags.aligned
+            and 2 <= order <= 4 and hasattr(_core, '_extraction_matrices')):
+        result = _core._extraction_matrices(knots, order, count)
+        if result is not None:
+            return result
+    return _bezier_extraction_numpy(knots, order, count)
+
+
+def _bezier_extraction_numpy(knots, order, count):
     degree = order - 1
     spans = np.flatnonzero(np.diff(knots)[degree:count] > 0.) + degree
     left, right = knots[spans], knots[spans + 1]
@@ -1081,7 +1091,8 @@ def _apply_extraction(values, indices, basis):
     return np.einsum("sij,sj...->si...", basis, blocks)
 
 
-def decompose_surface(surface: NURBSSurfaceTuple, decompose_dir="uv"):
+def _surface_blocks(surface: NURBSSurfaceTuple, decompose_dir="uv"):
+    """Extract control blocks in (u span, v span, u pole, v pole) order."""
     if decompose_dir not in ("u", "v", "uv"):
         raise ValueError(f"Cannot decompose in {decompose_dir} direction. Acceptable values: u, v, uv")
     cp = np.asarray(surface.control_points)
@@ -1094,6 +1105,7 @@ def decompose_surface(surface: NURBSSurfaceTuple, decompose_dir="uv"):
 
     ku, iu, bu = axis_pieces(0, surface.knot_u, surface.order_u)
     kv, iv, bv = axis_pieces(1, surface.knot_v, surface.order_v)
+    weight_grid = None
 
     def partition(values):
         rows = _apply_extraction(values, iu, bu)
@@ -1108,12 +1120,17 @@ def decompose_surface(surface: NURBSSurfaceTuple, decompose_dir="uv"):
         grid = partition(cp)
         if weights is not None:
             weight_grid = weights[iu[:, None, :, None], iv[None, :, None, :]]
+    return ku, kv, grid, weight_grid
+
+
+def decompose_surface(surface: NURBSSurfaceTuple, decompose_dir="uv"):
+    ku, kv, grid, weight_grid = _surface_blocks(surface, decompose_dir)
     result = []
     for i, u in enumerate(ku):
         for j, v in enumerate(kv):
             data = dict(knot_u=u.copy(), knot_v=v.copy(),
                         control_points=np.ascontiguousarray(grid[i, j]))
-            if weights is not None:
+            if weight_grid is not None:
                 data["weights"] = np.ascontiguousarray(weight_grid[i, j])
             result.append(surface._replace(**data))
     return result

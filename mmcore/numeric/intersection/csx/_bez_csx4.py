@@ -2919,6 +2919,9 @@ def _bez_csx_pp(
             (ptol_t, ptol_u, ptol_v))
         if roots is not None:
             accepted = list(isolated)
+            # A boundary minimum does not establish an equation root.
+            # Preserve the interval roots for the NURBS knot checks.
+            equations = [p for p in isolated if p.get('certification') != 'tolerance']
             for row in roots:
                 t, u, v = map(float, row[:3])
                 if not _strict_csx_residual_ok(C, S, t, u, v, rational, strict_root_tol)[0]:
@@ -2926,7 +2929,7 @@ def _bez_csx_pp(
                 point = eval_curve(C, t, rational=rational)
                 if not np.linalg.norm(point - eval_surface(S, u, v, rational=rational)) <= atol:
                     break
-                if not _is_duplicate(accepted, t, u, v, point, atol, ptol_t, ptol_u, ptol_v):
+                if not _is_duplicate(equations, t, u, v, point, atol, ptol_t, ptol_u, ptol_v):
                     accepted.append(dict(t=t, u=u, v=v, point=point))
             else:
                 isolated = accepted

@@ -1,5 +1,7 @@
 from bisect import bisect_left
 from fractions import Fraction
+from itertools import product
+from math import floor, isfinite
 
 import numpy as np
 
@@ -130,6 +132,151 @@ def resolve_endpoint_identity(point, curve, surface, rational):
     error = residual_roundoff_bound(net, source_scale=scale)
     if jacobian_is_injective(net, (1, 2), error):
         point['_exact_global_parameters'] = affine_parameters(target, bounds)[1]
+
+
+def _on_chart(point, box, knots):
+    """Transfer local coordinates only across actual continuous shared faces."""
+    data = point['_local_parameter_payload']
+    local = list(data['local_parameters'])
+    for i, (source, target) in enumerate(zip(data['parameter_bounds'], box)):
+        if source == target:
+            continue
+        if local[i] not in (0.0, 1.0):
+            return None
+        value = source[int(local[i])]
+        vector, order = knots[i]
+        if value not in target or np.count_nonzero(vector == value) >= order:
+            return None
+        local[i] = float(target.index(value))
+    return tuple(local)
+
+
+def _same_cut_minimum(a, b, axis, sources, knots, rational, tol, ptol, status):
+    first, second = (p['_local_parameter_payload']['parameter_bounds'] for p in (a, b))
+    if first == second or any(abs(a[k] - b[k]) > 0.25 * r for k, r in zip('tuv', ptol)):
+        return False
+    for box in (first, second):
+        x, y = _on_chart(a, box, knots), _on_chart(b, box, knots)
+        if x is None or y is None:
+            continue
+        window = []
+        for i, (lo, hi) in enumerate(box):
+            delta = 0.0 if i == axis else 0.125 * ptol[i] / (hi - lo)
+            window.append((max(0.0, min(x[i], y[i]) - delta), min(1.0, max(x[i], y[i]) + delta)))
+        if status['max_cells'] - status['cells_processed'] < 6:
+            return False
+        status['cells_processed'] += 6
+        if native.shared_minimum(*sources[box], rational, axis, window, tol):
+            return True
+    return False
+
+
+def _joined_cut_path(a, b, sources, knots, rational, tol, status):
+    """Prove a single leg of a path between successive knot witnesses."""
+    boxes = [p['_local_parameter_payload']['parameter_bounds'] for p in (a, b)]
+    # Up to eight incident cells meet at a simultaneous t/u/v cut.
+    for box in product(*(dict.fromkeys(pair) for pair in zip(*boxes))):
+        if box not in sources:
+            continue
+        x, y = _on_chart(a, box, knots), _on_chart(b, box, knots)
+        if x is None or y is None:
+            continue
+        if status['cells_processed'] >= status['max_cells']:
+            return False
+        status['cells_processed'] += 1
+        if _path_in_tolerance(*sources[box], x, y, rational, tol, off_surface=()):
+            return True
+    return False
+
+
+def _bracketed_cuts(entries, proved, sources, knots, rational, tol, ptol, status):
+    """Two crossings can bracket several cuts with no common product box."""
+    ordered = sorted(entries, key=lambda p: p['t'])
+    roots = [i for i, p in enumerate(ordered) if p.get('certification') != 'tolerance']
+    removed = set()
+
+    def crosses_cut(point, a, b):
+        key = proved.get(id(point))
+        return key is not None and min(a[key], b[key]) < point[key] < max(a[key], b[key])
+
+    # Prefer an actual equation root over a constrained minimum if they
+    # agree at parameter resolution and the whole path stays in the band.
+    times = [ordered[i]['t'] for i in roots]
+    for point in ordered:
+        if id(point) not in proved:
+            continue
+        i = bisect_left(times, point['t'])
+        for index in roots[max(0, i - 1) : i + 1]:
+            root = ordered[index]
+            if all(abs(point[k] - root[k]) <= d for k, d in zip('tuv', ptol)) and _joined_cut_path(
+                point, root, sources, knots, rational, tol, status
+            ):
+                removed.add(id(point))
+                break
+
+    for start, end in zip(roots, roots[1:]):
+        if end - start < 3:
+            continue
+        chain = ordered[start : end + 1]
+        # Every intermediate node must be a proved positive-distance
+        # minimum at a knot crossed by the two actual roots.
+        if not all(crosses_cut(p, chain[0], chain[-1]) for p in chain[1:-1]):
+            continue
+        if all(
+            a['t'] < b['t'] and _joined_cut_path(a, b, sources, knots, rational, tol, status)
+            for a, b in zip(chain, chain[1:])
+        ):
+            removed.update(id(p) for p in chain[1:-1])
+    return [p for p in entries if id(p) not in removed]
+
+
+def coalesce_cut_minima(entries, curve, surface, sources, rational, tol, ptol, status):
+    """Keep the closest representative of each proved shared minimum.
+
+    Only positive-distance proposals participate. Root records and distinct
+    surface lifts never become duplicates through a distance comparison.
+    """
+    if not all(isfinite(d) and d > 0.0 for d in ptol):
+        return entries
+    knots = (
+        (np.asarray(curve.knot), curve.order),
+        (np.asarray(surface.knot_u), surface.order_u),
+        (np.asarray(surface.knot_v), surface.order_v),
+    )
+    groups, proved = {}, {}
+    candidates = [p for p in entries if p.get('certification') == 'tolerance' and p.get('d_min', 0.0) > 0.0]
+    removed = set()
+    for point in sorted(candidates, key=lambda p: p['d_min']):
+        local = point['_local_parameter_payload']['local_parameters']
+        faces = [
+            (i, point[k])
+            for i, k in enumerate('tuv')
+            if local[i] in (0.0, 1.0) and knots[i][0][knots[i][1] - 1] < point[k] < knots[i][0][-knots[i][1]]
+        ]
+        keys = []
+        for axis, value in faces:
+            free = [point[k] / ptol[i] for i, k in enumerate('tuv') if i != axis]
+            if not all(map(isfinite, free)):
+                continue
+            x, y = map(floor, free)
+            keys.append((axis, value, x, y))
+            for dx, dy in product((-1, 0, 1), repeat=2):
+                owner = groups.get((axis, value, x + dx, y + dy))
+                if owner is not None and _same_cut_minimum(
+                    owner, point, axis, sources, knots, rational, tol, ptol, status
+                ):
+                    removed.add(id(point))
+                    proved[id(owner)] = 'tuv'[axis]
+                    break
+            if id(point) in removed:
+                break
+        if id(point) not in removed:
+            for key in keys:
+                groups.setdefault(key, point)
+    remaining = [p for p in entries if id(p) not in removed]
+    if proved:
+        return _bracketed_cuts(remaining, proved, sources, knots, rational, tol, ptol, status)
+    return remaining
 
 
 def _redundant_cut_contact(contact, left, right, sources, knots, rational, tol, status):

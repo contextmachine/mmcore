@@ -11,7 +11,7 @@ from cython.operator cimport dereference as deref
 cimport numpy as cnp
 import numpy as np
 from libc.string cimport memcpy,memcmp
-from libc.math cimport sqrt,fabs,fmax,fminf,fmin,pow
+from libc.math cimport sqrt,fabs,fmax,fminf,fmin,pow,isfinite
 from libc.stdint cimport uint32_t,int32_t
 
 cimport mmcore.nurbs._core
@@ -23,6 +23,70 @@ from  mmcore.numeric cimport calgorithms,vectors
 
 
 cnp.import_array()
+
+
+def _extraction_matrices(const double[::1] knots, int order, Py_ssize_t count):
+    """Local de Boor extraction for order 2 through 4. None selects NumPy."""
+    cdef Py_ssize_t i, span, first, n = 0, index = 0
+    cdef int j, k, row, active, level, degree
+    cdef bint direct = True
+    cdef double lo, hi, site, alpha
+    cdef double coeff[4][4]
+    cdef volatile double left, right
+    cdef cnp.ndarray[double, ndim=2] pieces
+    cdef cnp.ndarray[cnp.intp_t, ndim=2] indices
+    cdef cnp.ndarray[double, ndim=3] basis
+    if not 2 <= order <= 4 or count < order or knots.shape[0] - order != count:
+        return None
+    degree = order - 1
+    for i in range(knots.shape[0]):
+        if not isfinite(knots[i]) or (i and knots[i] < knots[i - 1]):
+            return None
+    for span in range(degree, count):
+        if knots[span] < knots[span + 1]:
+            n += 1
+            if knots[span - degree + 1] != knots[span] or knots[span + degree] != knots[span + 1]:
+                direct = False
+    if not n:
+        return None
+    pieces = np.empty((n, 2 * order), dtype=np.float64)
+    indices = np.empty((n, order), dtype=np.intp)
+    if not direct:
+        basis = np.empty((n, order, order), dtype=np.float64)
+    for span in range(degree, count):
+        if knots[span] == knots[span + 1]:
+            continue
+        first = span - degree
+        for row in range(order):
+            pieces[index, row] = knots[span]
+            pieces[index, row + order] = knots[span + 1]
+            indices[index, row] = first + row
+            if direct:
+                continue
+            for j in range(order):
+                for k in range(order):
+                    coeff[j][k] = <double>(j == k)
+            for level in range(1, order):
+                active = order - level
+                site = knots[span] if row < active else knots[span + 1]
+                for j in range(active):
+                    lo = knots[first + j + level]
+                    hi = knots[first + j + order]
+                    # The active interval is contained in [lo, hi].
+                    alpha = (site - lo) / (hi - lo)
+                    for k in range(order):
+                        # Round the products separately, as in the NumPy
+                        # path. A fused update can move an extracted seam.
+                        left = (1. - alpha) * coeff[j][k]
+                        right = alpha * coeff[j + 1][k]
+                        coeff[j][k] = left + right
+            for k in range(order):
+                basis[index, row, k] = coeff[0][k]
+        index += 1
+    if direct:
+        return pieces, indices, None
+    return pieces, indices, basis
+
 
 cdef extern from "_nurbs.cpp" nogil:
     cdef cppclass NURBSSurfaceData:

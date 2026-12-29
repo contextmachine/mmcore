@@ -188,6 +188,9 @@ cdef extern from "overlap.hpp" namespace "mmcore::csx::overlap" nogil:
         Empty
         Corner
         Arc
+        Crossing
+        Attachment
+        Connector
 
     cdef cppclass End:
         double t, u, v
@@ -217,6 +220,25 @@ cdef extern from "edge.hpp" namespace "mmcore::csx::overlap" nogil:
     Kind linear(const double *c, int k, const double *s, int m, int n,
                 double tol, const double *knots, const double *ptol, Edge &edge, Result &out) except +
 
+cdef extern from "span.hpp" namespace "mmcore::csx::overlap" nogil:
+    Kind span(const double *c, int k, const double *s, int m, int n,
+              double tol, const double *knots, const double *ptol, Result &out) except +
+    cppbool common_minimum(const double *c, int k, const double *s, int m, int n,
+                           int axis, const double *box, double tol) except +
+
+
+def shared_minimum(curve, patch, bint rational, int axis, box, double tol):
+    cdef cnp.ndarray c = homogeneous(curve, 2, rational)
+    cdef cnp.ndarray s = homogeneous(patch, 3, rational)
+    cdef int k = c.shape[0], m = s.shape[0], n = s.shape[1], i
+    cdef double bounds[6]
+    if len(box) != 3:
+        raise ValueError("Expected a parameter box")
+    for i in range(3):
+        bounds[2*i], bounds[2*i+1] = box[i]
+    return common_minimum(<double *>cnp.PyArray_DATA(c), k, <double *>cnp.PyArray_DATA(s),
+                          m, n, axis, bounds, tol)
+
 
 def overlap_piece(curve, patch, bounds, double tol):
     """Return charged work and one possible disposition of the complete pair.
@@ -225,15 +247,20 @@ def overlap_piece(curve, patch, bounds, double tol):
     denotes a shared vertex that still needs a matching overlap endpoint.
     A dictionary contains the mapped arc and its local certificate.
     """
-    return _piece(curve, patch, bounds, tol, None)
+    return _piece(curve, patch, bounds, tol, None, False)
 
 
 def edge_piece(curve, patch, bounds, double tol, ptol):
     """Linear edge variant. A point returns t and an admissible UV box."""
-    return _piece(curve, patch, bounds, tol, ptol)
+    return _piece(curve, patch, bounds, tol, ptol, True)
 
 
-cdef object _piece(curve, patch, bounds, double tol, ptol):
+def span_piece(curve, patch, bounds, double tol, ptol):
+    """Try to discharge one bounded span pair for NURBS assembly."""
+    return _piece(curve, patch, bounds, tol, ptol, False)
+
+
+cdef object _piece(curve, patch, bounds, double tol, ptol, bint straight):
     cdef cnp.ndarray c = homogeneous(curve, 2, True)
     cdef cnp.ndarray s = homogeneous(patch, 3, True)
     cdef int i, j, k = c.shape[0], m = s.shape[0], n = s.shape[1]
@@ -256,11 +283,22 @@ cdef object _piece(curve, patch, bounds, double tol, ptol):
     else:
         radii[0], radii[1], radii[2] = ptol
         with nogil:
-            kind = linear(cp, k, sp, m, n, tol, knots, radii, edge, out)
+            if straight:
+                kind = linear(cp, k, sp, m, n, tol, knots, radii, edge, out)
+            else:
+                kind = span(cp, k, sp, m, n, tol, knots, radii, out)
     if kind == Unknown:
         return out.work, None
     if kind == Empty:
         return out.work, ()
+    if kind == Crossing or kind == Attachment:
+        a = out.mapped_ends[0]
+        if kind == Attachment:
+            return out.work, (a.t, a.u, a.v)
+        hit = out.contacts[0]
+        return out.work, dict(t=a.t, u=a.u, v=a.v, point=np.array([hit.p[0], hit.p[1], hit.p[2]]),
+                              _local_parameter_payload=dict(local_parameters=(hit.st.t, hit.st.u, hit.st.v),
+                                                            parameter_bounds=bounds))
     if kind == Corner:
         if ptol is not None:
             return out.work, (knots[<int>out.a.t], edge.uv[0], edge.uv[1], edge.uv[2], edge.uv[3])
@@ -277,8 +315,10 @@ cdef object _piece(curve, patch, bounds, double tol, ptol):
                  v_range=(out.a.v, out.b.v), certification="tolerance",
                  boundary_zeros=[], overlap_endpoints=[], boundary_contacts=contacts,
                  residual_max=out.sample_max, residual_bound=out.bound)
-    if ptol is None:
+    if not straight:
         local['uv_controls'] = tuple((out.path[0][j], out.path[1][j]) for j in range(4))
+        if kind == Connector:
+            local['_connector'] = True
     else:
         local['patch_edge'] = (edge.fixed, edge.side)
     a, b = out.mapped_ends[0], out.mapped_ends[1]

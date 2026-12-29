@@ -11,6 +11,40 @@ from mmcore.numeric.intersection.csx._ncsx4 import _OverlapIdentity, _merge_over
 from mmcore.nurbs._nurbs_eval import NURBSCurveTuple, NURBSSurfaceTuple, _tuple_to_nurbs
 from mmcore.nurbs._nurbs_knots import decompose_curve
 from mmcore.nurbs._nurbs_param_tol import nurbs_surface_param_tolerance
+from mmcore.nurbs import _core, _nurbs_knots
+
+
+@pytest.mark.parametrize("order", [2, 3, 4])
+@pytest.mark.parametrize("clamped", [False, True])
+def test_native_extraction_matches_numpy_bit_for_bit(order, clamped):
+    rng = np.random.default_rng(864)
+    for i in range(40):
+        sites = np.cumsum(np.exp(rng.uniform(-7., 6., 12))) - 200.
+        multiplicities = rng.integers(1, order+1, len(sites))
+        if clamped:
+            multiplicities[0] = multiplicities[-1] = order
+        if i == 0:
+            multiplicities[1:-1] = order-1
+        knots = np.repeat(sites, multiplicities)
+        knots.flags.writeable = False
+        count = len(knots) - order
+        actual = _core._extraction_matrices(knots, order, count)
+        expected = _nurbs_knots._bezier_extraction_numpy(knots, order, count)
+        assert actual is not None
+        for a, b in zip(actual, expected):
+            if b is None:
+                assert a is None
+            else:
+                assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes()
+
+
+def test_extraction_retains_degree_and_layout_fallbacks():
+    for order in (2, 5, 6):
+        knots = np.repeat([0., .3, 1.], [order, 1, order])
+        values = np.repeat(knots, 2)[::2]
+        for a, b in zip(_nurbs_knots._bezier_extraction(values, order, order+1),
+                        _nurbs_knots._bezier_extraction_numpy(knots, order, order+1)):
+            np.testing.assert_array_equal(a, b)
 
 
 def _plane():

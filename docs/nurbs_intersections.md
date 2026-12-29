@@ -67,6 +67,13 @@ The first span ends and the second begins at `t = 65.51258758`. The two UV
 pairs are approximately `(177.72, 0)` and `(0, 67.97)`. Joining solely by
 the curve parameter would discard that change of surface coordinates.
 
+In [example 3](../examples/csx/overlap_nurbs_intersection_3.py), the second
+curve follows the surface across a sequence of patch boundaries. At
+`tol=0.001` the overlap runs from `t ≈ 5.92375684` to `20.11190103`.
+Near `u=22`, a surface knot and a curve knot cut out a piece only
+`0.000675` wide in `t`. It belongs to the same overlap. Reducing the
+tolerance to `0.000915` breaks the overlap elsewhere, near `t=7.77`.
+
 For a closer look, read the first piece from `local_overlap_certificate`
 and subsequent pieces from `joined_local_certificates` when present. Each
 piece stores its original knot intervals in `parameter_bounds` and its
@@ -143,8 +150,18 @@ Boolean matrix. Larger products use a bounding volume hierarchy (BVH).
 Both return span pairs in lexicographic order. CCX uses a BVH for its curve pairs.
 Explicit work limits apply to the entire call.
 
-For curves that follow a surface, the default CSX search tries to cover
-consecutive spans from either end. The [coverage test](../mmcore/numeric/intersection/csx/_hybrid/overlap.hpp)
+For a multispan curve, CSX can test the extracted surface control arrays
+before constructing individual patch objects. The
+[mixed search](../mmcore/numeric/intersection/csx/_hybrid/span.hpp)
+clips each candidate in `t,u,v`. An interior box can yield a unique
+crossing by interval inclusion. Where an overlap reaches a boundary,
+the solver tests both curve ends and the relevant surface edges.
+A very short piece can connect two longer verified pieces only when its
+own distance bound passes and its paired ends agree with the neighbors.
+A tangent departure also needs a bound on the possible locations of
+any equation roots before it can be absorbed at a joint.
+
+The [coverage test](../mmcore/numeric/intersection/csx/_hybrid/overlap.hpp)
 works on positive-weight Bézier pieces of degrees one through three.
 It fits a UV path, then bounds the homogeneous residual in the Bernstein
 basis. Clipping and derivative bounds check the rest of each patch for
@@ -220,6 +237,13 @@ margin included, the entire path lies within tolerance by convexity.
 
 * For a bracketed cut, the paths must connect to both crossings through
   the common knot. A discontinuous join cannot establish this connection.
+  When curve and surface knots occur in succession, the solver can check
+  the path one piece at a time through the incident patches.
+* Two adjacent spans can report the same positive-distance contact. On
+  their shared face the solver checks for a unique distance minimum,
+  excludes equation roots there and bounds the distance on the whole
+  candidate box. A nearby crossing takes precedence only if it agrees
+  within parameter tolerance and a verified path connects the two.
 * A one-sided test at a knot or structurally closed seam also requires
   strict initial descent. The first interior coefficient of the rational
   difference must have smaller norm than the starting one after accounting
