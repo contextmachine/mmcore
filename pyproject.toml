@@ -10,7 +10,7 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.poetry]
 name = "mmcore"
-version = "0.64.0"
+version = "0.65.0"
 description = "Python CAD geometry for NURBS and rational Bézier curves, surfaces, intersections, closest points and STEP export."
 keywords = ["cad", "nurbs", "bezier", "computational-geometry", "surface-intersection"]
 documentation = "https://contextmachine.github.io/mmcore/"
