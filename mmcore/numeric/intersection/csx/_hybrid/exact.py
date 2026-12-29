@@ -21,7 +21,11 @@ class Work(DownCounter):
 
 
 def _integer_net(P):
-    parts = [[x.as_integer_ratio() for x in v] for v in P.tolist()]
+    return _integer_rows(P.tolist())
+
+
+def _integer_rows(rows):
+    parts = [[x.as_integer_ratio() for x in v] for v in rows]
     scale = max(b for row in parts for a, b in row)
     data = [[a * (scale // b) for a, b in row] for row in parts]
     common = gcd(*(h for row in data for h in row))
@@ -30,6 +34,28 @@ def _integer_net(P):
     if max(abs(x).bit_length() for row in data for x in row) > 320:
         raise Unknown
     return data
+
+
+def collinear_segments(first, second):
+    """Test exact collinearity of two Cartesian control-point pairs.
+
+    Positive weights can change traversal speed along a straight segment.
+    Forming rounded homogeneous products first could change the line test.
+    """
+    try:
+        p, q, a, b = _integer_rows(first.tolist() + second.tolist())
+    except Unknown:
+        return False
+    direction = [q[i] - p[i] for i in range(3)]
+    axis = max(range(3), key=lambda i: abs(direction[i]))
+    if not direction[axis]:
+        return False
+    for point in (a, b):
+        x = point[axis] - p[axis]
+        for i in range(3):
+            if direction[axis] * (point[i] - p[i]) != direction[i] * x:
+                return False
+    return True
 
 
 def _power(z):

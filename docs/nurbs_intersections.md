@@ -78,6 +78,13 @@ the distance along that entire path on the extracted curve and patch.
 `residual_max` records a sampled maximum. A local path is one witness
 within tolerance and need not be the closest projection at every point.
 
+For a straight boundary, `patch_edge` gives the fixed local parameter
+and its value. For example, `(2, 1)` means `v = 1` and `(1, 0)` means
+`u = 0`. [Example 2](../examples/csx/overlap_nurbs_intersection_2.py)
+follows two adjacent edges before leaving the plane. The result is one
+overlap with two local pieces. Interpolating directly between the outer
+UV endpoints would cut across the corner.
+
 `nurbs_csx` returns a list of dictionaries or `None` for each of the
 first two values. [`nurbs_ccx`](ccx_v4_algorithm.md) returns structured
 NumPy arrays or `None` instead. With either call, `return_status=False`
@@ -145,6 +152,15 @@ separate contacts. The adapter checks for holes in local parameter space
 before joining across knots. A fold, an unresolved corner or a failed
 bound leaves that region to the general solver. Explicit work limits
 and `tolerance_tier=False` also select the general solver.
+
+When a polyline follows a [straight patch edge](../mmcore/numeric/intersection/csx/_hybrid/edge.hpp),
+the solver clips the two segments and maps the clipped ends through
+their respective weights. Equal fractions of the two Cartesian chords
+give a continuous correspondence even when the parameters advance at
+different speeds. Their difference varies linearly, so the larger
+endpoint bound controls the entire piece. The solver checks the
+remaining parameter domain and keeps a separate contact unless it can
+establish that an adjacent overlap already accounts for it.
 
 The CSX overlap join uses a local bound on speed in the original parameter
 domain. Each derivative control difference is divided by its knot width.

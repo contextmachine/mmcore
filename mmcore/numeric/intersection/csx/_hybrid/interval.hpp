@@ -204,7 +204,7 @@ struct Frame {
             throw Abort{Arithmetic};
         scale = std::scalbn(1., std::ilogb(r));
     }
-    Net encode(const double *raw, int m, int n) const {
+    Net encode(const double *raw, int m, int n, bool rounded_products = false) const {
         if (m > Max || n > Max || m < 1 || n < 1 || !std::isnormal(scale) || scale <= 0)
             throw Abort{Arithmetic};
         double w = 0;
@@ -222,9 +222,14 @@ struct Frame {
                 throw Abort{Arithmetic};
             r.p[i][3] = v;
             for (int j = 0; j < 3; j++) {
-                double x = std::fma(-a[3], origin[j], a[j]);
+                // A NURBS adapter can supply freshly rounded w*x products.
+                // Include their source values before centering, since a
+                // large translation can otherwise hide the rounding error.
+                bool expand = rounded_products && a[3] != 1.;
+                double lo = std::fma(-a[3], origin[j], expand ? dn(a[j]) : a[j]);
+                double hi = expand ? std::fma(-a[3], origin[j], up(a[j])) : lo;
                 int shift = -e - std::ilogb(scale);
-                r.p[i][j] = {dn(std::scalbn(dn(x), shift)), up(std::scalbn(up(x), shift))};
+                r.p[i][j] = {dn(std::scalbn(dn(lo), shift)), up(std::scalbn(up(hi), shift))};
                 if (r.p[i][j].mag() > 0x1p90)
                     throw Abort{Arithmetic};
             }

@@ -421,7 +421,7 @@ double cubic(const double *p, double t) {
     double x = 1. - t;
     return x * x * (x * p[0] + 3. * t * p[1]) + t * t * (3. * x * p[2] + t * p[3]);
 }
-void save(const Net &c, const Net &s, const Frame &frame, double tol, End q, const Box &params, Result &out) {
+double save(const Net &c, const Net &s, const Frame &frame, double tol, End q, const Box &params, Result &out) {
     V a, b;
     V p = evaluate(c, q.t, 0., a, b);
     double gap = norm(p - evaluate(s, q.u, q.v, a, b));
@@ -438,9 +438,11 @@ void save(const Net &c, const Net &s, const Frame &frame, double tol, End q, con
         hull[j].grow((I(p[j]) - frame.origin[j]) / frame.scale);
         hull[j] = hull[j] - hull[j];
     }
-    if (length_bound(hull) > tol)
+    double bound = length_bound(hull);
+    if (bound > tol)
         throw Abort{Unresolved};
     out.contacts[out.count++] = {q, p, gap * frame.scale, false};
+    return bound;
 }
 // These are proposals for the local certificate. A sign change need
 // not be an algebraic root. The path bound is independent of sampling.
@@ -509,16 +511,20 @@ bool contacts(const Net &c, const Net &s, const Frame &frame, double tol, const 
     save(c, s, frame, tol, out.b, map_end(out.b, knots, out.mapped_ends[1]), out);
     return out.mapped_ends[0].t < out.mapped_ends[1].t;
 }
+bool resolved_scale(const Frame &frame, double atol, double tol) {
+    // Reject an unresolved coordinate scale before discarding contacts.
+    return frame.scale > 128. * std::numeric_limits<double>::epsilon() && std::isnormal(atol) &&
+           std::isnormal(tol) && tol >= 1.e-13 && tol <= .125 &&
+           64. * std::numeric_limits<double>::epsilon() * maxabs(frame.origin) <= atol;
+}
+
 Kind attempt(const double *curve, int k, const double *surface, int m, int n, double atol,
              const double *knots, Result &out) {
     Frame frame;
     frame.from(curve, k);
     auto c = frame.encode(curve, k, 1), s = frame.encode(surface, m, n);
     double tol = atol / frame.scale;
-    // Reject an unresolved coordinate scale before discarding contacts.
-    if (frame.scale <= 128. * std::numeric_limits<double>::epsilon() || !std::isnormal(atol) ||
-        !std::isnormal(tol) || tol < 1.e-13 || tol > .125 ||
-        64. * std::numeric_limits<double>::epsilon() * maxabs(frame.origin) > atol)
+    if (!resolved_scale(frame, atol, tol))
         return Unknown;
     Box b = unit();
     out.work += 2;

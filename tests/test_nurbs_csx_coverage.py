@@ -6,11 +6,11 @@ from scipy.interpolate import BSpline
 
 from benchmarks.fixtures import inputs
 from mmcore.numeric.intersection.csx import _ncsx4 as csx
-from mmcore.nurbs._nurbs_eval import NURBSCurveTuple, NURBSSurfaceTuple
+from mmcore.nurbs._nurbs_eval import NURBSCurveTuple, NURBSSurfaceTuple, _tuple_to_nurbs
 
 
-def _example5():
-    data = inputs()["examples"]["overlap5"][0]
+def _example(name, index=0):
+    data = inputs()["examples"][name][index]
 
     def unpack(cls, fields):
         return cls(**{k: np.asarray(v, float) if isinstance(v, list) else v for k, v in fields.items()})
@@ -72,7 +72,7 @@ def _check_path(curve, surface, overlaps, tol):
 
 @pytest.mark.parametrize("tol", [1.0e-2, 1.0e-3])
 def test_full_coverage_preserves_double_seam_and_contact_proposals(tol):
-    curve, surface = _example5()
+    curve, surface = _example("overlap5")
     points, intervals, status = csx.nurbs_csx(curve, surface, tol)
     assert points is None and status["complete"] and not status["parameter_fibers"]
     assert status["cells_processed"] <= status["max_cells"]
@@ -100,7 +100,7 @@ def test_full_coverage_preserves_double_seam_and_contact_proposals(tol):
 
 
 def test_orientation_and_independent_weights():
-    c, s = _example5()
+    c, s = _example("overlap5")
     rot = np.linalg.qr(np.random.default_rng(42).normal(size=(3, 3)))[0]
     c = c._replace(
         knot=-c.knot[::-1].copy(), control_points=c.control_points[::-1] @ rot, weights=8 * c.weights[::-1]
@@ -119,7 +119,7 @@ def test_orientation_and_independent_weights():
 
 @pytest.mark.parametrize("scale", [1.0e-3, 1.0e3])
 def test_change_of_units_and_knot_domains(scale):
-    c, s = _example5()
+    c, s = _example("overlap5")
     c = c._replace(knot=1024.0 * (c.knot + 1024.0), control_points=scale * c.control_points)
     s = s._replace(
         knot_u=s.knot_u * 4 + 65536.0, knot_v=s.knot_v * 16 + 2048.0, control_points=scale * s.control_points
@@ -133,7 +133,7 @@ def test_change_of_units_and_knot_domains(scale):
 
 @pytest.mark.parametrize("tol", [9.5e-4, 5.0e-4])
 def test_partial_coverage_survives_tightening_across_the_seam(tol):
-    c, s = _example5()
+    c, s = _example("overlap5")
     hits, spans, status = csx.nurbs_csx(c, s, tol)
     assert status["complete"] and not status["parameter_fibers"]
     assert 0 < status["cells_processed"] < status["max_cells"]
@@ -168,7 +168,7 @@ def test_partial_coverage_survives_tightening_across_the_seam(tol):
 
 
 def test_tight_seam_is_invariant_under_rotation_and_homogeneous_gauge():
-    c, s = _example5()
+    c, s = _example("overlap5")
     rot = np.linalg.qr(np.random.default_rng(3).normal(size=(3, 3)))[0]
     c = c._replace(control_points=c.control_points @ rot, weights=8 * c.weights)
     s = s._replace(control_points=s.control_points @ rot, weights=s.weights / 8)
@@ -180,7 +180,7 @@ def test_tight_seam_is_invariant_under_rotation_and_homogeneous_gauge():
 
 
 def test_seam_identity_requires_exact_closure_in_both_axes():
-    curve, surface = _example5()
+    curve, surface = _example("overlap5")
     (u0, u1), (v0, v1) = surface.interval()
 
     def hit(u, v):
@@ -312,3 +312,179 @@ def test_explicit_controls_stay_on_bounded_path(monkeypatch, options):
     if "max_cells" in options or "max_results" in options:
         assert not status["complete"] and status["budget_exhausted"]
     assert status["cells_processed"] <= status["max_cells"]
+
+
+@pytest.mark.parametrize(
+    "name,index,scale", [("overlap2", 0, 1.0), ("overlap6", 0, 0.001), ("overlap6", 1, 0.001)]
+)
+@pytest.mark.parametrize("native", [False, True])
+def test_linear_edge_chain_keeps_paired_coordinates_and_stops_at_exit(name, index, scale, native):
+    c, s = _example(name, index)
+    args = (_tuple_to_nurbs(c), _tuple_to_nurbs(s)) if native else (c, s)
+    hits, spans, status = csx.nurbs_csx(*args, tol=0.001)
+    assert status["complete"] and not status["parameter_fibers"] and hits is None
+    assert status["results_processed"] == (3 if index else 4)
+    assert status["cells_processed"] <= status["max_cells"]
+    (span,) = spans
+    end = (693.05762191, 256.50009777, 0.0) if index else (775.93324653, 256.50009777, 82.87562462)
+    expected = scale * np.array([[259.71657438, 0.0, 259.71657438], end])
+    np.testing.assert_allclose(csx._overlap_ends(span), expected, rtol=0.0, atol=1e-12)
+    first, second = _parts(span)
+    at = _evaluate_sources(c, s)
+    for part, edge in zip((first, second), ((2, 1), (1, 1))):
+        local = part["local_result"]
+        assert local["patch_edge"] == edge and local["certification"] == "exact"
+        assert len(local["boundary_contacts"]) == 2 and len(local["overlap_endpoints"]) == 2
+        low, high = np.asarray(part["parameter_bounds"]).T
+        params = np.linspace(*np.array(csx._overlap_ends(local)), 257)
+        p, q = at(low + params * (high - low))
+        assert np.max(np.linalg.norm(p - q, axis=1)) <= local["residual_bound"] + 1e-12
+        np.testing.assert_allclose(p[[0, -1]], [h["point"] for h in local["boundary_contacts"]], atol=1e-12)
+    # In one direction the curve leaves the plane at a knot. In the
+    # reciprocal query it runs off the patch partway through a span.
+    if index:
+        assert 0.0 < second["local_result"]["t_range"][1] < 1.0
+    else:
+        t = 0.5 * (c.interval()[1] + span["t_range"][1])
+        p, _ = at([[t, 0.0, 0.0]])
+        assert p[0, 2] == pytest.approx(33.718711625)
+    # The explicitly budgeted solver uses the original product search.
+    points, baseline, checked = csx.nurbs_csx(*args, tol=0.001, max_cells=status["max_cells"])
+    assert checked["complete"] and points is None and len(baseline) == 1
+    np.testing.assert_allclose(csx._overlap_ends(span), csx._overlap_ends(baseline[0]), rtol=0.0, atol=1e-11)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_reversed_edge_chain_after_rigid_motion_and_axis_swap(index):
+    c, s = _example("overlap6", index)
+    matrix = np.linalg.qr(np.random.default_rng(1089).normal(size=(3, 3)))[0]
+    c = c._replace(
+        knot=-c.knot[::-1].copy(), control_points=c.control_points[::-1] @ matrix, weights=c.weights[::-1] * 8
+    )
+    s = s._replace(
+        knot_u=s.knot_v,
+        knot_v=s.knot_u,
+        weights=s.weights.T * 2,
+        control_points=s.control_points.transpose(1, 0, 2) @ matrix,
+    )
+    hits, spans = csx.nurbs_csx(c, s, tol=1e-5, return_status=False)
+    assert hits is None
+    (span,) = spans
+    assert span["t_range"] == pytest.approx((-0.69305762191 if index else -0.77593324653, -0.25971657438))
+    assert span["v_range"] == pytest.approx((0.25650009777, 0.0))
+    assert all("patch_edge" in p["local_result"] for p in _parts(span))
+    a, b = _evaluate_sources(c, s)(csx._overlap_ends(span))
+    np.testing.assert_allclose(a, b, atol=1.0e-11, rtol=0.0)
+
+
+def _polyline(points, weights=None):
+    n = len(points)
+    return NURBSCurveTuple(
+        2,
+        np.r_[0.0, np.arange(n), float(n - 1)],
+        np.asarray(points, float),
+        np.ones(n) if weights is None else np.asarray(weights, float),
+    )
+
+
+def _patch(net, weights=None):
+    m, n = np.shape(net)[:2]
+    return NURBSSurfaceTuple(
+        m,
+        n,
+        np.repeat([0.0, 1.0], m),
+        np.repeat([0.0, 1.0], n),
+        np.asarray(net, float),
+        np.ones((m, n)) if weights is None else np.asarray(weights, float),
+    )
+
+
+_UNIT = [[[x, y, 0.0] for y in (0.0, 1.0)] for x in (0.0, 1.0)]
+
+
+def test_clipped_rational_segments_on_both_sides():
+    curve = _polyline([[-1.0, 0.0, 0.0], [0.6, 0.0, 0.0], [2.0, 0.0, 0.0]], [1.0, 1.3, 0.7])
+    surface = _patch(_UNIT)
+    points, spans, status = csx.nurbs_csx(curve, surface)
+    assert status["complete"] and points is None
+    (span,) = spans
+    assert span["t_range"] == pytest.approx((1 / (1 + 0.6 * 1.3), 1.0 + 0.4 * 1.3 / (0.4 * 1.3 + 0.7)))
+    assert span["u_range"] == (0.0, 1.0) and span["v_range"] == (0.0, 0.0)
+    a, b = _evaluate_sources(curve, surface)(csx._overlap_ends(span))
+    np.testing.assert_allclose(a, b, rtol=0.0, atol=1.0e-14)
+
+
+@pytest.mark.parametrize("order", [2, 3, 4])
+def test_weighted_straight_edge_of_ruled_patch(order):
+    # Shape changes in the transverse direction. The variable weight
+    # changes the surface parameter at the same Cartesian position.
+    net = [[[x, y, 0.25 * y * y + 0.1 * x * y] for y in np.linspace(0.0, 1.0, order)] for x in (0.0, 1.0)]
+    s = _patch(net, [[2.0] * order, [1.0] * order])
+    c = _polyline(
+        [[0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, -1.0]],
+        [1.0, 1.0, 1.8, 1.0, 1.0],
+    )
+    hits, spans, status = csx.nurbs_csx(c, s)
+    assert status["complete"] and hits is None
+    (span,) = spans
+    first, last = _parts(span)
+    assert span["t_range"] == (1.0, 3.0)
+    assert first["local_result"]["u_range"][1] == pytest.approx(4.0 / 7.0)
+    assert last["local_result"]["u_range"][0] == pytest.approx(4.0 / 7.0)
+    assert first["local_result"]["patch_edge"] == (2, 0)
+
+
+def test_edge_run_does_not_consume_a_separate_crossing():
+    c = _polyline([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.8, 0.3, 1.0], [0.4, 0.6, -1.0]])
+    hits, spans, status = csx.nurbs_csx(c, _patch(_UNIT))
+    assert status["complete"] and len(hits) == len(spans) == 1
+    assert spans[0]["t_range"] == (0.0, 1.0)
+    assert tuple(hits[0][k] for k in "tuv") == pytest.approx((2.5, 0.6, 0.45))
+
+
+def test_unowned_endpoint_stays_a_point():
+    c = _polyline([[0.0, 0.0, 1.0], [0.2, 0.0, 0.0], [0.3, 0.3, 1.0]])
+    hits, spans, status = csx.nurbs_csx(c, _patch(_UNIT))
+    assert status["complete"] and spans is None
+    assert len(hits) == 1 and hits[0]["t"] == 1.0
+
+
+def test_inset_line_keeps_its_interior_parameter():
+    c = _polyline([[x, 1e-8, 0.0] for x in (0.0, 0.5, 1.0)])
+    hits, spans, status = csx.nurbs_csx(c, _patch(_UNIT), tol=1.0e-3)
+    assert status["complete"] and hits is None
+    assert spans[0]["v_range"] == pytest.approx((1e-8, 1e-8), abs=1.0e-13)
+
+
+def test_linear_edge_proof_declines_two_lifts_and_parameter_fibers():
+    c = np.array([[0.0, 0.2, 0.0, 1.0], [0.0, 0.8, 0.0, 1.0]])
+    for coords in ((0.0, 1.0, 0.0), (0.0, 1.0e-5), (0.0, 0.0)):
+        s = np.array([[[x, y, 0.0, 1.0] for y in (0.0, 1.0)] for x in coords])
+        assert csx.native.edge_piece(c, s, ((0.0, 1.0),) * 3, 1.0e-3, (1.0e-4,) * 3)[1] is None
+
+
+def test_edge_interval_that_rounds_to_one_knot_keeps_the_mapping_diagnostic():
+    curve = _polyline([[-1.0, 0.0, 0.0], [0.5, 0.0, 0.0], [2.0, 0.0, 0.0]])
+    curve = curve._replace(knot=1.0e16 + 2.0 * curve.knot)
+    points, intervals, status = csx.nurbs_csx(curve, _patch(_UNIT), tol=1.0e-3)
+    assert not status["complete"] and not status["budget_exhausted"]
+    assert points is None and intervals is None
+    assert len(status["unrepresentable_parameters"]) == 2
+    with pytest.raises(RuntimeError, match="global parameter representation"):
+        csx.nurbs_csx(curve, _patch(_UNIT), tol=1.0e-3, return_status=False)
+
+
+def test_nonuniform_bilinear_weights_preserve_edge_parameter_after_clipping():
+    c = _polyline(
+        [[0.0, 0.0, 1.0], [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.55, 0.0], [0.6, 0.81, 1.0]],
+        [1.0, 4.0, 1.0, 4.0, 1.0],
+    )
+    s = _patch(_UNIT, [[1.0, 1.0], [4.0, 1.0]])
+    points, spans, status = csx.nurbs_csx(c, s, tol=1.0e-3)
+    assert status["complete"] and points is None
+    (span,) = spans
+    assert span["t_range"] == (1.0, 3.0)
+    assert span["v_range"] == pytest.approx((0.0, 4.0 * 0.55 / (4.0 * 0.55 + 0.45)), abs=1.0e-14, rel=0.0)
+    assert [part["local_result"]["patch_edge"] for part in _parts(span)] == [(2, 0), (1, 1)]
+    p, q = _evaluate_sources(c, s)(csx._overlap_ends(span))
+    np.testing.assert_allclose(p, q, rtol=0.0, atol=1e-14)

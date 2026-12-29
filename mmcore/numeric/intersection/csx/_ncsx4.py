@@ -19,7 +19,8 @@ from mmcore.numeric.intersection._span_pairs import axis_closed, candidate_pairs
 
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx as bez_csx_v4
 from mmcore.numeric.intersection.csx import _knot_contacts
-from mmcore.numeric.intersection.csx._hybrid import CSXContext, native
+from mmcore.numeric.intersection.csx._hybrid import CSXContext, exact, native
+from mmcore.numeric.intersection._sq_dist_classify import BoundaryZero
 from mmcore.numeric.intersection._parameter_mapping import (
     map_isolated, map_overlap, reject_parameter_aliases, strip_mapping_metadata,
 )
@@ -398,6 +399,81 @@ def _valid_coverage(identity, segments, tiles, corners):
     return True
 
 
+def _edge_record(local, curve_points, surface_points):
+    """Retain the exact endpoint records only for a proved line identity."""
+    fixed, side = local['patch_edge']
+    index = -1 if side else 0
+    edge = surface_points[index] if fixed == 1 else surface_points[:, index]
+    if not exact.collinear_segments(curve_points, edge):
+        return
+    local['certification'] = 'exact'
+    for point in local['boundary_contacts']:
+        point.pop('certification')
+        point.pop('d_min')
+        t, u, v = point['t'], point['u'], point['v']
+        if t in (0., 1.):
+            root = BoundaryZero(0, int(t), u, v)
+        else:
+            # The line continues beyond a vertex of the straight edge.
+            root = BoundaryZero(3 - fixed, int(v if fixed == 1 else u), t, float(side))
+        local['boundary_zeros'].append((root.axis, root.side))
+        local['overlap_endpoints'].append(root)
+
+
+def _edge_chain(segments, patches, candidates, tol, status, sources, rational, identity):
+    """Resolve straight edge runs and incident endpoints, including clipped runs.
+
+    An endpoint is retired only if the neighboring span actually reports
+    a matching arc on that same patch. Anything else, including a separate
+    isolated crossing, leaves the entire query to the normal solver.
+    """
+    targets, controls, owners = {}, {}, {}
+    tiles, requests = [], []
+    previous = -1
+    # The native enclosure accounts for one binary64 rounding in w*x.
+    # Form that product at the same precision for float32 input as well.
+    for i, j in candidates:
+        if i != previous:
+            seg = segments[i]
+            c = to_homogeneous_1d(np.asarray(seg.control_points, dtype=float), np.asarray(seg.weights, dtype=float))
+            t_bounds = seg.interval()
+            previous = i
+        if j not in targets:
+            patch = patches[j]
+            homogeneous = to_homogeneous_2d(np.asarray(patch.control_points, dtype=float),
+                                             np.asarray(patch.weights, dtype=float))
+            targets[j] = homogeneous, patch.interval()
+        s, uv_bounds = targets[j]
+        bounds = (t_bounds, *uv_bounds)
+        work, item = native.edge_piece(c, s, bounds, tol, identity.ptol)
+        status['cells_processed'] += work
+        if item is None:
+            return None
+        if not item:
+            continue
+        if isinstance(item, tuple):
+            requests.append((j, item))
+            continue
+        local = item['local_overlap_certificate']['local_result']
+        status['cells_processed'] += 1
+        _edge_record(local, seg.control_points, patches[j].control_points)
+        for index, t in enumerate(local['t_range']):
+            if t in (0., 1.):
+                owners[j, t_bounds[int(t)]] = (local['u_range'][index], local['v_range'][index])
+        tiles.append(item)
+        controls[bounds] = ((c, s) if rational else (seg.control_points, patches[j].control_points))
+
+    for j, (t, u0, u1, v0, v1) in requests:
+        uv = owners.get((j, t))
+        if uv is None or not (u0 <= uv[0] <= u1 and v0 <= uv[1] <= v1):
+            return None
+    if not tiles:
+        return None
+    sources.update(controls)
+    status['results_processed'] = len(tiles) + len(requests)
+    return tiles
+
+
 def _covered_curve(curve, surface, segments, patches, candidates, tol, status, sources, rational):
     """Certify connected runs of whole spans from either curve end.
 
@@ -420,11 +496,18 @@ def _covered_curve(curve, surface, segments, patches, candidates, tol, status, s
         if order < 2 or np.any(interior[order - 1:] == interior[:1 - order]):
             return candidates, [], None
 
+    identity = None
+    if (curve.order == 2 and min(surface.order_u, surface.order_v) == 2
+            and len(candidates) <= status['max_results'] and hasattr(native, 'edge_piece')):
+        identity = _OverlapIdentity(curve, surface, tol)
+        edges = _edge_chain(segments, patches, candidates, tol, status, sources, rational, identity)
+        if edges is not None:
+            return [], edges, identity
+
     by_span = [[] for _ in segments]
     for i, j in candidates:
         by_span[i].append(j)
     targets = {}
-    identity = None
     accepted = []
 
     def probe_span(i):
@@ -520,6 +603,9 @@ def nurbs_csx(
         UV path for a covered span. Its `uv_controls` are local
         Bernstein control pairs over `t_range`. `residual_bound` bounds
         the path's distance on the extracted span and patch in model units.
+        For a straight edge, `patch_edge` gives the fixed axis (1 for
+        u, 2 for v) and its local value. The distance bound applies to
+        paired Cartesian chord fractions on the two straight segments.
 
     Returns
     -------

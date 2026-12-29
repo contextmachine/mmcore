@@ -209,6 +209,14 @@ cdef extern from "overlap.hpp" namespace "mmcore::csx::overlap" nogil:
     Kind classify(const double *c, int k, const double *s, int m, int n,
                   double tol, const double *knots, Result &out) except +
 
+cdef extern from "edge.hpp" namespace "mmcore::csx::overlap" nogil:
+    cdef cppclass Edge:
+        double uv[4]
+        int fixed, side
+
+    Kind linear(const double *c, int k, const double *s, int m, int n,
+                double tol, const double *knots, const double *ptol, Edge &edge, Result &out) except +
+
 
 def overlap_piece(curve, patch, bounds, double tol):
     """Return charged work and one possible disposition of the complete pair.
@@ -217,6 +225,15 @@ def overlap_piece(curve, patch, bounds, double tol):
     denotes a shared vertex that still needs a matching overlap endpoint.
     A dictionary contains the mapped arc and its local certificate.
     """
+    return _piece(curve, patch, bounds, tol, None)
+
+
+def edge_piece(curve, patch, bounds, double tol, ptol):
+    """Linear edge variant. A point returns t and an admissible UV box."""
+    return _piece(curve, patch, bounds, tol, ptol)
+
+
+cdef object _piece(curve, patch, bounds, double tol, ptol):
     cdef cnp.ndarray c = homogeneous(curve, 2, True)
     cdef cnp.ndarray s = homogeneous(patch, 3, True)
     cdef int i, j, k = c.shape[0], m = s.shape[0], n = s.shape[1]
@@ -224,6 +241,8 @@ def overlap_piece(curve, patch, bounds, double tol):
     cdef const double *cp = <const double *>cnp.PyArray_DATA(c)
     cdef const double *sp = <const double *>cnp.PyArray_DATA(s)
     cdef Result out
+    cdef Edge edge
+    cdef double radii[3]
     cdef End a, b
     cdef Contact hit
     cdef double knots[6]
@@ -231,13 +250,20 @@ def overlap_piece(curve, patch, bounds, double tol):
         raise ValueError("Expected curve and patch parameter bounds")
     for i in range(3):
         knots[2*i], knots[2*i+1] = bounds[i]
-    with nogil:
-        kind = classify(cp, k, sp, m, n, tol, knots, out)
+    if ptol is None:
+        with nogil:
+            kind = classify(cp, k, sp, m, n, tol, knots, out)
+    else:
+        radii[0], radii[1], radii[2] = ptol
+        with nogil:
+            kind = linear(cp, k, sp, m, n, tol, knots, radii, edge, out)
     if kind == Unknown:
         return out.work, None
     if kind == Empty:
         return out.work, ()
     if kind == Corner:
+        if ptol is not None:
+            return out.work, (knots[<int>out.a.t], edge.uv[0], edge.uv[1], edge.uv[2], edge.uv[3])
         return out.work, (knots[<int>out.a.t], knots[2+<int>out.a.u], knots[4+<int>out.a.v])
     contacts = []
     for i in range(out.count):
@@ -250,8 +276,11 @@ def overlap_piece(curve, patch, bounds, double tol):
     local = dict(t_range=(out.a.t, out.b.t), u_range=(out.a.u, out.b.u),
                  v_range=(out.a.v, out.b.v), certification="tolerance",
                  boundary_zeros=[], overlap_endpoints=[], boundary_contacts=contacts,
-                 residual_max=out.sample_max, residual_bound=out.bound,
-                 uv_controls=tuple((out.path[0][j], out.path[1][j]) for j in range(4)))
+                 residual_max=out.sample_max, residual_bound=out.bound)
+    if ptol is None:
+        local['uv_controls'] = tuple((out.path[0][j], out.path[1][j]) for j in range(4))
+    else:
+        local['patch_edge'] = (edge.fixed, edge.side)
     a, b = out.mapped_ends[0], out.mapped_ends[1]
     return out.work, dict(t_range=(a.t, b.t), u_range=(a.u, b.u), v_range=(a.v, b.v),
                           local_overlap_certificate=dict(local_result=local, parameter_bounds=bounds))
