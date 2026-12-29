@@ -15,11 +15,11 @@ from mmcore.nurbs._nurbs_knots import decompose_curve, decompose_surface
 from mmcore.nurbs._nurbs_param_tol import (
     _nurbs_curve_param_tol_conservative, nurbs_surface_param_tolerance,
 )
-from mmcore.numeric.intersection._span_pairs import candidate_pairs as _candidate_pairs
+from mmcore.numeric.intersection._span_pairs import axis_closed, candidate_pairs as _candidate_pairs
 
 from mmcore.numeric.intersection.csx._bez_csx4 import bez_csx as bez_csx_v4
 from mmcore.numeric.intersection.csx import _knot_contacts
-from mmcore.numeric.intersection.csx._hybrid import CSXContext
+from mmcore.numeric.intersection.csx._hybrid import CSXContext, native
 from mmcore.numeric.intersection._parameter_mapping import (
     map_isolated, map_overlap, reject_parameter_aliases, strip_mapping_metadata,
 )
@@ -301,25 +301,28 @@ def _unify_twin_parameters(overlaps, identity):
 # Parametric deduplication
 # ---------------------------------------------------------------------------
 
+def _exactly_closed(surface, axis):
+    cp = np.moveaxis(surface.control_points, axis, 0)
+    return np.array_equal(cp[0], cp[-1]) and axis_closed(surface, axis, 0.)
+
+
+def _seam_key(u, v, surface, closed):
+    """Canonical lookup key at exact clamped seams, including a double seam."""
+    uv = [u, v]
+    for axis, (low, high) in enumerate(surface.interval()):
+        if uv[axis] != high or low == high:
+            continue
+        if axis not in closed:
+            closed[axis] = _exactly_closed(surface, axis)
+        if closed[axis]:
+            uv[axis] = low
+    return tuple(uv)
+
+
 def _is_seam_duplicate(u1, u2, v1, v2, surface, ptol_u, ptol_v):
-    """Exact paired endpoints of a proved clamped C0 surface seam."""
-    bounds = surface.interval()
-    parameters = ((u1, u2, v1, v2), (v1, v2, u1, u2))
-    for axis, (a, b, other_a, other_b) in enumerate(parameters):
-        low, high = bounds[axis]
-        if other_a != other_b or {a, b} != {low, high} or low == high:
-            continue
-        order = surface.order_u if axis == 0 else surface.order_v
-        knots = np.asarray(surface.knot_u if axis == 0 else surface.knot_v)
-        if not (np.all(knots[:order] == low) and np.all(knots[-order:] == high)):
-            continue
-        cp, weights = surface.control_points, surface.weights
-        first, last = (cp[0], cp[-1]) if axis == 0 else (cp[:, 0], cp[:, -1])
-        w_first, w_last = ((weights[0], weights[-1]) if axis == 0
-                           else (weights[:, 0], weights[:, -1]))
-        if np.array_equal(first, last) and np.array_equal(w_first, w_last):
-            return True
-    return False
+    closed = {}
+    return ((u1, v1) != (u2, v2)
+            and _seam_key(u1, v1, surface, closed) == _seam_key(u2, v2, surface, closed))
 
 
 def _dedup_csx_isolated(entries, curve, surface, tol):
@@ -331,27 +334,162 @@ def _dedup_csx_isolated(entries, curve, surface, tol):
     if len(entries) <= 1:
         return entries
 
-    sorted_entries = sorted(entries, key=lambda e: e['t'])
-
-    deduped = [sorted_entries[0]]
-    for entry in sorted_entries[1:]:
-        prev = deduped[-1]
-
-        # Standard parametric proximity check
-        is_dup = all(entry[k] == prev[k] for k in ('t', 'u', 'v'))
-
-        # Periodic seam check: same t, same v, u at opposite domain ends
-        if not is_dup and entry['t'] == prev['t']:
-            is_dup = _is_seam_duplicate(
-                entry['u'], prev['u'], entry['v'], prev['v'],
-                surface, 0., 0.,
-            )
-
-        if is_dup:
-            continue
-        deduped.append(entry)
-
+    # Other sheets can be interleaved at exactly the same t.
+    closed, seen, deduped = {}, set(), []
+    for entry in sorted(entries, key=lambda e: e['t']):
+        key = (entry['t'], *_seam_key(entry['u'], entry['v'], surface, closed))
+        if key not in seen:
+            seen.add(key)
+            deduped.append(entry)
     return deduped
+
+
+def _valid_coverage(identity, segments, tiles, corners):
+    """Require one continuous lift per span before merging across knots."""
+    closed = {}
+
+    def connected(a, b):
+        if a[0] != b[0]:
+            return False
+        # A path may cross both periodic seams at the same vertex. Require
+        # structural closure in *each* wrapped direction. Keep the two UV
+        # representatives in separate records when merging below.
+        for axis in (1, 2):
+            if abs(a[axis] - b[axis]) <= identity.ptol[axis]:
+                continue
+            lo, hi = identity.bounds[axis - 1]
+            if {a[axis], b[axis]} != {lo, hi}:
+                return False
+            if axis not in closed:
+                closed[axis] = _exactly_closed(identity.surface, axis - 1)
+            if not closed[axis]:
+                return False
+        return True
+
+    tiles.sort(key=lambda tile: tile['t_range'][0])
+    ends = {}
+    prior = None
+    index, cursor = 0, 0.
+    for tile in tiles:
+        # Compare *local* t as well. A small hole or a second covering can
+        # disappear when two different parameters round to the same knot.
+        cert = tile['local_overlap_certificate']
+        left, right = cert['local_result']['t_range']
+        if (index >= len(segments) or left != cursor or not left < right <= 1.
+                or cert['parameter_bounds'][0] != segments[index].interval()):
+            return False
+        if right == 1.:
+            index, cursor = index + 1, 0.
+        else:
+            cursor = right
+
+        start, end = _overlap_ends(tile)
+        if prior is not None and not connected(prior, start):
+            return False
+        prior = end
+        if corners:
+            for point in (start, end):
+                ends.setdefault(point[0], []).append(point)
+    if index != len(segments):
+        return False
+    for point in corners:
+        if not any(connected(point, end) for end in ends.get(point[0], ())):
+            return False
+    return True
+
+
+def _covered_curve(curve, surface, segments, patches, candidates, tol, status, sources, rational):
+    """Certify connected runs of whole spans from either curve end.
+
+    Each candidate in a run must have a proven disposition. A hole, a
+    second lift, or an unowned corner sends the affected spans through
+    the normal bounded solver. Do not start a run at an internal knot,
+    where an inserted short span can masquerade as an overlap.
+    """
+    count = len(segments)
+    if (count < 2 or count > status['max_results'] or len(candidates) < 2
+            or not 0. < tol < np.inf
+            or max(curve.order, surface.order_u, surface.order_v) > 4
+            or not (np.all(np.asarray(curve.weights) > 0.) and np.all(np.asarray(surface.weights) > 0.))):
+        return candidates, [], None
+
+    # A full-multiplicity break need not identify the two sides of a knot.
+    for vector, order in ((curve.knot, curve.order), (surface.knot_u, surface.order_u),
+                          (surface.knot_v, surface.order_v)):
+        interior = np.asarray(vector)[order:-order]
+        if order < 2 or np.any(interior[order - 1:] == interior[:1 - order]):
+            return candidates, [], None
+
+    by_span = [[] for _ in segments]
+    for i, j in candidates:
+        by_span[i].append(j)
+    targets = {}
+    identity = None
+    accepted = []
+
+    def probe_span(i):
+        seg = segments[i]
+        c = to_homogeneous_1d(seg.control_points, seg.weights)
+        t_bounds = seg.interval()
+        arcs, vertices, controls = [], [], {}
+        for j in by_span[i]:
+            if j not in targets:
+                patch = patches[j]
+                targets[j] = to_homogeneous_2d(patch.control_points, patch.weights), patch.interval()
+            s, uv_bounds = targets[j]
+            bounds = (t_bounds, *uv_bounds)
+            work, item = native.overlap_piece(c, s, bounds, tol)
+            status['cells_processed'] += work
+            if item is None:
+                return None
+            if not item:
+                continue
+            if isinstance(item, tuple):
+                vertices.append(item)
+            else:
+                arcs.append(item)
+                controls[bounds] = ((c, s) if rational else
+                                    (seg.control_points, patches[j].control_points))
+        return (arcs, vertices, controls) if arcs else None
+
+    def scan(indices):
+        nonlocal identity
+        tiles, corners, controls = [], [], {}
+        size = 0
+        for i in indices:
+            if not by_span[i]:
+                break
+            result = probe_span(i)
+            if result is None:
+                break
+            arcs, vertices, nets = result
+            tiles.extend(arcs)
+            corners.extend(vertices)
+            controls.update(nets)
+            if len(tiles) + len(corners) + status['results_processed'] >= status['max_results']:
+                return 0
+            size += 1
+        if size < 2:
+            return 0
+        if identity is None:
+            identity = _OverlapIdentity(curve, surface, tol)
+        start = min(indices[0], indices[size - 1])
+        if not _valid_coverage(identity, segments[start:start + size], tiles, corners):
+            return 0
+        accepted.extend(tiles)
+        status['results_processed'] += len(tiles) + len(corners)
+        sources.update(controls)
+        return size
+
+    left = scan(range(count))
+    if left == count:
+        return [], accepted, identity
+    # The first undecided span belongs to the general solver.
+    right = count
+    if count - left > 2:
+        right -= scan(range(count - 1, left, -1))
+    remaining = [(i, j) for i, j in candidates if left <= i < right]
+    return remaining, accepted, identity
 
 
 # ---------------------------------------------------------------------------
@@ -378,6 +516,10 @@ def nurbs_csx(
     tolerance_tier : bool, optional
         Forwarded to the Bezier solver; False requests exact zero-set
         search and explicit unresolved status when it cannot be certified.
+        In modeling mode a local overlap certificate can include a cubic
+        UV path for a covered span. Its `uv_controls` are local
+        Bernstein control pairs over `t_range`. `residual_bound` bounds
+        the path's distance on the extracted span and patch in model units.
 
     Returns
     -------
@@ -422,8 +564,15 @@ def nurbs_csx(
     aggregate_max_results = max(
         0, int(kwargs.get('max_results', _DEFAULT_MAX_RESULTS)))
     status = _new_status(aggregate_max_cells, aggregate_max_results)
+    default_cad = (kwargs.get('tolerance_tier', True) and kwargs.get('max_depth') is None
+                   and 'max_cells' not in kwargs and 'max_results' not in kwargs
+                   and hasattr(native, 'overlap_piece'))
+    identity = None
+    if default_cad:
+        candidates, raw_overlaps, identity = _covered_curve(
+            curve, surface, curve_segs, surf_patches, candidates, tol, status, sources, rational)
     bezier_kwargs = _bezier_limit_kwargs(kwargs)
-    bezier_kwargs["_context"] = CSXContext()
+    bezier_kwargs["_context"] = CSXContext(retry_interior=default_cad)
 
     for i, j in candidates:
         seg = curve_segs[i]
@@ -458,6 +607,8 @@ def nurbs_csx(
         )
 
         for iso in result['isolated']:
+            if kwargs.get('tolerance_tier', True):
+                iso = _knot_contacts.shared_vertex(iso, pts_c, pts_s, rational)
             mapped = map_isolated(
                 iso, ('t', 'u', 'v'), (seg_interval, *patch_interval),
                 ((pts_c, (0,)), (pts_s, (1, 2))), rational, tol,
@@ -482,7 +633,7 @@ def nurbs_csx(
 
     merged_overlaps = []
     if raw_overlaps:
-        identity = _OverlapIdentity(curve, surface, tol)
+        identity = identity or _OverlapIdentity(curve, surface, tol)
         merged_overlaps = _merge_overlaps_by_t(raw_overlaps, identity.ptol[0], identity)
         _unify_twin_parameters(merged_overlaps, identity)
 
@@ -506,7 +657,7 @@ def nurbs_csx(
     if (status['complete'] and len(raw_isolated) >= 2
             and kwargs.get('tolerance_tier', True)):
         raw_isolated = _knot_contacts.remove_redundant_cut_contacts(
-            raw_isolated, curve, surface, sources, rational, tol)
+            raw_isolated, curve, surface, sources, rational, tol, status)
     deduped_isolated = _dedup_csx_isolated(raw_isolated, curve, surface, tol)
 
     # Remove the _micro tag from results

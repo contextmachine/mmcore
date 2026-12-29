@@ -161,21 +161,22 @@ struct Net {
                 restrict_axis(r.p.data() + i * n, n, 1, v);
         return r;
     }
-    H midpoint() const {
+    H value(I u, I v) const {
         H row[Max], buf[Max];
         for (int i = 0; i < m; i++) {
             for (int j = 0; j < n; j++)
                 buf[j] = p[i * n + j];
             for (int k = n - 1; k > 0; k--)
                 for (int j = 0; j < k; j++)
-                    buf[j] = mix(buf[j], buf[j + 1], .5);
+                    buf[j] = mix(buf[j], buf[j + 1], v);
             row[i] = buf[0];
         }
         for (int k = m - 1; k > 0; k--)
             for (int i = 0; i < k; i++)
-                row[i] = mix(row[i], row[i + 1], .5);
+                row[i] = mix(row[i], row[i + 1], u);
         return row[0];
     }
+    H midpoint() const { return value(.5, .5); }
     Box bounds() const {
         Box r;
         for (auto &h : p)

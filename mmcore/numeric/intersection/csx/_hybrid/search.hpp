@@ -338,7 +338,39 @@ struct Search {
         }
         endpoint_active = true;
     }
-    void run(bool cad, bool gate) {
+    // Phase 1 has already returned this curve endpoint. Phase 2 normally
+    // retires boxes within 2*ptol of such a point. Use a smaller box here
+    // and also enclose *both* images inside a ball of radius tol/2.
+    void resolved_endpoint(const double *p) {
+        if (!(p[0] == 0. || p[0] == 1.))
+            throw Abort{Unresolved};
+        const H &pt = p[0] == 0. ? c.p.front() : c.p.back();
+        const double radius = dn(.5 * dn(ctx.tol));
+        Box b = unit();
+        for (int i = 0; i < 3; ++i) {
+            if (!(p[i] >= 0. && p[i] <= 1. && p[i + 3] > 0.))
+                throw Abort{Unresolved};
+            b[i].trim({p[i] - p[i + 3], p[i] + p[i + 3]});
+        }
+        for (int k = 0; k < 8; ++k) {
+            spend(1);
+            if (inside_ball(c.cut(b[0], {0., 1.}).bounds(), pt, radius) &&
+                inside_ball(ctx.s.cut(b[1], b[2]).bounds(), pt, radius)) {
+                if (!disjoint(b) || (endpoint_active && !separate(owner, b)))
+                    throw Abort{Unresolved};
+                if (endpoint_active)
+                    previous.push_back(owner);
+                owner = b;
+                endpoint_active = true;
+                return;
+            }
+            // Curve motion can dominate on an almost tangent span.
+            double step = std::scalbn(p[3], -k - 1);
+            b[0].trim({p[0] - step, p[0] + step});
+        }
+        throw Abort{Unresolved};
+    }
+    void run(bool cad, bool gate, const double *resolved = nullptr) {
         spend(1);
         auto ch = c.bounds();
         for (int j = 0; j < 3; j++) {
@@ -402,6 +434,8 @@ struct Search {
                 refine_region(zoom + i * stride);
             }
         }
+        if (resolved)
+            resolved_endpoint(resolved);
         for (I seg : equations) {
             Box b = unit();
             b[0] = seg;
@@ -428,14 +462,14 @@ Context *prepare_target(const double *s, int m, int n, double tol, int d, const 
 
 void run_search(const Context &ctx, const double *c, int n, bool cad, bool projected, bool gate,
                 bool endpoints, int limit, int cap, int depth, double *output, Info &stats,
-                const double *anchor, const double *zoom, int zoom_count) {
+                const double *anchor, const double *zoom, int zoom_count, const double *resolved) {
     try {
         if (!valid_arithmetic() || n < 2 || n > Max || cap < 0 || depth < 0 || depth > 32)
             throw Abort{Arithmetic};
         Net curve = ctx.frame.encode(c, n, 1);
         Search s{ctx, curve, limit, cap, depth, projected, output, stats, anchor, zoom, endpoints};
         s.zoom_count = zoom_count;
-        s.run(cad, gate);
+        s.run(cad, gate, resolved);
     } catch (const Abort &e) {
         stats.reason = e.reason;
     }

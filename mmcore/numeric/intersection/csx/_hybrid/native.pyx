@@ -25,7 +25,8 @@ cdef extern from "search.hpp" namespace "mmcore::csx" nogil:
                             const double *coeff, const double *origin, double scale) except +
     void run_search(const Context &ctx, const double *c, int n, cppbool cad, cppbool projected,
                     cppbool gate, cppbool endpoints, int limit, int cap, int depth, double *output,
-                    Info &stats, const double *anchor, const double *zoom, int zoom_count) except +
+                    Info &stats, const double *anchor, const double *zoom, int zoom_count,
+                    const double *resolved) except +
 
 
 REASONS = {
@@ -126,14 +127,15 @@ cdef class Target:
         del self._target
 
     def test(self, curve, bint cad=True, bint projected=True, bint gate=False, bint endpoints=True,
-             limit=384, cap=64, depth=16, _anchor=None, _zoom=None):
+             limit=384, cap=64, depth=16, _anchor=None, _zoom=None, _resolved=None):
         cdef cnp.ndarray c = homogeneous(curve, 2, True)
-        cdef cnp.ndarray output, anchor, zoom
+        cdef cnp.ndarray output, anchor, zoom, resolved
         cdef int n, allowance, capacity, max_depth
         cdef Info stats
         cdef const double *p = <const double *>cnp.PyArray_DATA(c)
         cdef const double *anchor_data = NULL
         cdef const double *zoom_data = NULL
+        cdef const double *resolved_data = NULL
         cdef int zoom_count = 0, stride
         cdef double *out
         if not 2 <= c.shape[0] <= 9:
@@ -149,6 +151,12 @@ cdef class Target:
             if cnp.PyArray_SIZE(anchor) != 6 or not np.isfinite(anchor).all() or _zoom is not None:
                 raise ValueError("Invalid stationary witness")
             anchor_data = <const double *>cnp.PyArray_DATA(anchor)
+        if _resolved is not None:
+            resolved = aligned(_resolved)
+            if (cad or gate or _anchor is not None or cnp.PyArray_SIZE(resolved) != 6
+                    or not np.isfinite(resolved).all()):
+                raise ValueError("Invalid resolved endpoint")
+            resolved_data = <const double *>cnp.PyArray_DATA(resolved)
         if _zoom is not None:
             zoom = aligned(_zoom)
             stride = 6 + 4 * n + self._surface_size
@@ -161,7 +169,7 @@ cdef class Target:
             zoom_data = <const double *>cnp.PyArray_DATA(zoom)
         with nogil:
             run_search(dereference(self._target), p, n, cad, projected, gate, endpoints, allowance,
-                       capacity, max_depth, out, stats, anchor_data, zoom_data, zoom_count)
+                       capacity, max_depth, out, stats, anchor_data, zoom_data, zoom_count, resolved_data)
         info = dict(work=stats.work, visited=stats.visited, faces=stats.faces, segments=stats.segments,
                     steps=stats.steps, clips=stats.clips, splits=stats.splits, roots=stats.roots,
                     reason=stats.reason, degree=stats.field, empty=stats.all_empty, max_depth=stats.maxdepth,
@@ -172,3 +180,78 @@ cdef class Target:
             info["owner"] = int(stats.last[7])
             return None, info
         return output[:stats.roots].copy(), info
+
+
+cdef extern from "overlap.hpp" namespace "mmcore::csx::overlap" nogil:
+    cdef enum Kind:
+        Unknown
+        Empty
+        Corner
+        Arc
+
+    cdef cppclass End:
+        double t, u, v
+
+    cdef cppclass Contact:
+        End st
+        double p[3]
+        double gap
+        cppbool vertex
+
+    cdef cppclass Result:
+        End a, b
+        End mapped_ends[2]
+        int work, count
+        double bound, sample_max
+        double path[2][4]
+        Contact contacts[67]
+
+    Kind classify(const double *c, int k, const double *s, int m, int n,
+                  double tol, const double *knots, Result &out) except +
+
+
+def overlap_piece(curve, patch, bounds, double tol):
+    """Return charged work and one possible disposition of the complete pair.
+
+    None leaves the pair undecided. An empty tuple excludes it. A triple
+    denotes a shared vertex that still needs a matching overlap endpoint.
+    A dictionary contains the mapped arc and its local certificate.
+    """
+    cdef cnp.ndarray c = homogeneous(curve, 2, True)
+    cdef cnp.ndarray s = homogeneous(patch, 3, True)
+    cdef int i, j, k = c.shape[0], m = s.shape[0], n = s.shape[1]
+    cdef Kind kind
+    cdef const double *cp = <const double *>cnp.PyArray_DATA(c)
+    cdef const double *sp = <const double *>cnp.PyArray_DATA(s)
+    cdef Result out
+    cdef End a, b
+    cdef Contact hit
+    cdef double knots[6]
+    if len(bounds) != 3:
+        raise ValueError("Expected curve and patch parameter bounds")
+    for i in range(3):
+        knots[2*i], knots[2*i+1] = bounds[i]
+    with nogil:
+        kind = classify(cp, k, sp, m, n, tol, knots, out)
+    if kind == Unknown:
+        return out.work, None
+    if kind == Empty:
+        return out.work, ()
+    if kind == Corner:
+        return out.work, (knots[<int>out.a.t], knots[2+<int>out.a.u], knots[4+<int>out.a.v])
+    contacts = []
+    for i in range(out.count):
+        hit = out.contacts[i]
+        point = dict(t=hit.st.t, u=hit.st.u, v=hit.st.v,
+                     point=np.array([hit.p[0], hit.p[1], hit.p[2]]))
+        if not hit.vertex:
+            point.update(certification="tolerance", d_min=hit.gap)
+        contacts.append(point)
+    local = dict(t_range=(out.a.t, out.b.t), u_range=(out.a.u, out.b.u),
+                 v_range=(out.a.v, out.b.v), certification="tolerance",
+                 boundary_zeros=[], overlap_endpoints=[], boundary_contacts=contacts,
+                 residual_max=out.sample_max, residual_bound=out.bound,
+                 uv_controls=tuple((out.path[0][j], out.path[1][j]) for j in range(4)))
+    a, b = out.mapped_ends[0], out.mapped_ends[1]
+    return out.work, dict(t_range=(a.t, b.t), u_range=(a.u, b.u), v_range=(a.v, b.v),
+                          local_overlap_certificate=dict(local_result=local, parameter_bounds=bounds))

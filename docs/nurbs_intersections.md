@@ -67,6 +67,17 @@ The first span ends and the second begins at `t = 65.51258758`. The two UV
 pairs are approximately `(177.72, 0)` and `(0, 67.97)`. Joining solely by
 the curve parameter would discard that change of surface coordinates.
 
+For a closer look, read the first piece from `local_overlap_certificate`
+and subsequent pieces from `joined_local_certificates` when present. Each
+piece stores its original knot intervals in `parameter_bounds` and its
+unit-domain data in `local_result`. Some tolerance overlaps include
+`uv_controls`, four control pairs for a cubic Bézier path. At a fraction
+of the local `t_range`, evaluate the cubic at the same fraction and map
+each coordinate through its own knot interval. `residual_bound` bounds
+the distance along that entire path on the extracted curve and patch.
+`residual_max` records a sampled maximum. A local path is one witness
+within tolerance and need not be the closest projection at every point.
+
 `nurbs_csx` returns a list of dictionaries or `None` for each of the
 first two values. [`nurbs_ccx`](ccx_v4_algorithm.md) returns structured
 NumPy arrays or `None` instead. With either call, `return_status=False`
@@ -124,6 +135,16 @@ tests inclusive, tolerance-expanded control boxes. Small products use a
 Boolean matrix. Larger products use a bounding volume hierarchy (BVH).
 Both return span pairs in lexicographic order. CCX uses a BVH for its curve pairs.
 Explicit work limits apply to the entire call.
+
+For curves that follow a surface, the default CSX search tries to cover
+consecutive spans from either end. The [coverage test](../mmcore/numeric/intersection/csx/_hybrid/overlap.hpp)
+works on positive-weight Bézier pieces of degrees one through three.
+It fits a UV path, then bounds the homogeneous residual in the Bernstein
+basis. Clipping and derivative bounds check the rest of each patch for
+separate contacts. The adapter checks for holes in local parameter space
+before joining across knots. A fold, an unresolved corner or a failed
+bound leaves that region to the general solver. Explicit work limits
+and `tolerance_tier=False` also select the general solver.
 
 The CSX overlap join uses a local bound on speed in the original parameter
 domain. Each derivative control difference is divided by its knot width.

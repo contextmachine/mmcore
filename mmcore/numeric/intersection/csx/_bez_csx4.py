@@ -2906,6 +2906,32 @@ def _bez_csx_pp(
     non_span_truncation = False
     t_intervals = list(t_intervals)
 
+    # Once the complete boundary and the CAD spans have been classified,
+    # an interval solve can often discharge the entire remaining product.
+    # Retain every boundary result. Require the same strict source check
+    # and parameter/XYZ identity rules as the subdividing Phase 2 below.
+    if (context is not None and context.retry_interior and tolerance_tier
+            and not budget_exhausted and not boundary_exhausted and not overlaps
+            and non_affine_overlap_span is None and t_intervals == [(0., 1.)]
+            and not any(entry.get('_surface_fibers') for entry in isolated)):
+        roots = context.interior(
+            C, S, atol, rational, cells, max_results - _contact_count(), isolated,
+            (ptol_t, ptol_u, ptol_v))
+        if roots is not None:
+            accepted = list(isolated)
+            for row in roots:
+                t, u, v = map(float, row[:3])
+                if not _strict_csx_residual_ok(C, S, t, u, v, rational, strict_root_tol)[0]:
+                    break
+                point = eval_curve(C, t, rational=rational)
+                if not np.linalg.norm(point - eval_surface(S, u, v, rational=rational)) <= atol:
+                    break
+                if not _is_duplicate(accepted, t, u, v, point, atol, ptol_t, ptol_u, ptol_v):
+                    accepted.append(dict(t=t, u=u, v=v, point=point))
+            else:
+                isolated = accepted
+                t_intervals = []
+
     for _ii, (t_lo, t_hi) in enumerate(t_intervals):
         if t_hi <= t_lo:
             continue

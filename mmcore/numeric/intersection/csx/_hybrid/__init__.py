@@ -61,7 +61,8 @@ def _triples(items):
 
 
 class CSXContext:
-    def __init__(self, field="quadric", *, cache_size=32, probe_limit=512, projected=True, endpoints=True):
+    def __init__(self, field="quadric", *, cache_size=32, probe_limit=512, projected=True,
+                 endpoints=True, retry_interior=False):
         if isinstance(field, str):
             if field not in ("quadric", "none"):
                 raise ValueError("Unknown implicit filter")
@@ -75,6 +76,7 @@ class CSXContext:
         self.field = field
         self.projected = projected
         self.endpoints = endpoints
+        self.retry_interior = retry_interior
         self.cache_size = max(0, int(cache_size))
         self.probe_limit = max(0, int(probe_limit))
         self.targets = OrderedDict()
@@ -142,6 +144,36 @@ class CSXContext:
         if not roots and route == "recenter" and stationary.within_input_roundoff(c, s, proposal, proof, isoline):
             return [(tuple(proposal), None)], None, "roundoff"
         return roots, None, route
+
+    def interior(self, C, S, atol, rational, cells, cap, known, radii):
+        """Retry the equation search once PP has accounted for the CAD boundary.
+
+        A boundary rejection of the initial hybrid query says little about
+        the interior. Here only the roots of C(t) - S(u,v) remain. A failed
+        attempt is charged but contributes no partial set of roots.
+        """
+        if self.last.get("fallback") != "boundary" or cap <= 0 or cells.remaining < 3 * self.probe_limit:
+            return None
+        c, s = homogeneous(C, 2, rational), homogeneous(S, 3, rational)
+        resolved = next(((p["t"], p["u"], p["v"], *radii) for p in known
+                         if p["t"] in (0., 1.) and p.get("certification") != "tolerance"), None)
+        work = exact.Work(min(cells.remaining // 3, 8 * self.probe_limit))
+        options = dict(cad=False, projected=self.projected, depth=32, _resolved=resolved)
+        limit = min(work.remaining, 3 * self.probe_limit)
+        try:
+            target = self._target(s, float(atol))
+            items, stats = target.test(c, limit=limit, cap=cap, **options)
+            work.take(stats["work"])
+            if items is None and REASONS[stats["reason"]] == "unresolved" and stats["axis"] == -1:
+                items, stats = refine.isolate(c, s, target, stats, work, cap, limit, **options)
+            if items is None:
+                return None
+            work.take(len(items))
+            return items
+        except (exact.Exhausted, exact.Unknown, ArithmeticError):
+            return None
+        finally:
+            cells.spend(work.processed)
 
     def probe(self, C, S, atol, rational, cells, cap, isoline=None):
         c = homogeneous(C, 2, rational)

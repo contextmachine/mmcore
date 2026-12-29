@@ -130,13 +130,18 @@ struct Jets {
                 r[i][j] = (d[i][j] - x[j] * d[i][3]) / w;
         }
     }
-    I second(int i, int j, const Box &normal) {
+    Box second_derivative(int i, int j) const {
         H h = second_h(a, i, j);
+        Box result;
+        for (int k = 0; k < 3; k++)
+            result[k] = (h[k] - x[k] * h[3] - d[i][3] * r[j][k] - d[j][3] * r[i][k]) / w;
+        return result;
+    }
+    I second(int i, int j, const Box &normal) const {
+        const Box v = second_derivative(i, j);
         I y = 0.;
-        for (int k = 0; k < 3; k++) {
-            I v = (h[k] - x[k] * h[3] - d[i][3] * r[j][k] - d[j][3] * r[i][k]) / w;
-            y = y + v * normal[k];
-        }
+        for (int k = 0; k < 3; k++)
+            y = y + v[k] * normal[k];
         return y;
     }
 };

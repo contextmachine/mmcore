@@ -16,7 +16,9 @@ from mmcore.numeric.intersection._root_box_certificate import (
     exact_residual_value,
     jacobian_is_injective,
     residual_roundoff_bound,
+    unique_root_box,
 )
+from mmcore.numeric.intersection.csx._hybrid import native
 from mmcore.numeric.intersection.csx._bez_csx4 import (
     _affine_residual_bounds,
     _csx_residual_source_scale,
@@ -25,7 +27,31 @@ from mmcore.numeric.intersection.csx._bez_csx4 import (
 )
 
 
-def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,), *, descending=False):
+def _excludes_endpoint(curve, patch, t, rational, tol, status):
+    """Prove a positive gap even when the path's first coefficient is inconclusive."""
+    if (status is None or t not in (0., 1.) or max(patch.shape[:2]) > 9
+            or min(patch.shape[:2]) < 2):
+        return False
+    allowance = min(128, status['max_cells'] - status['cells_processed'])
+    if allowance < 2:
+        return False
+    # A constant curve reduces the equation search to the whole UV patch
+    # at this knot. An empty interval search suffices. No representative
+    # or positive lower bound inferred from rounded samples is used.
+    point = curve[0] if t == 0. else curve[-1]
+    c = native.homogeneous(np.stack((point, point)), 2, rational)
+    s = native.homogeneous(patch, 3, rational)
+    try:
+        target = native.Target(s, tol, 'none')
+    except ArithmeticError:
+        return False
+    found, info = target.test(c, cad=False, limit=allowance - 1, cap=1)
+    status['cells_processed'] += 1 + info['work']
+    return found is not None and not len(found)
+
+
+def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,), *, descending=False,
+                       bracket_status=None):
     bounds = _affine_residual_bounds(curve, patch, start, end, rational)
     if bounds is None:
         return False
@@ -37,15 +63,46 @@ def _path_in_tolerance(curve, patch, start, end, rational, tol, off_surface=(0,)
     limit = np.longdouble(tol) * lower_w
     if not (np.all(np.isfinite(limit)) and np.all(limit > 0.0)):
         return False
-    if any(not np.any(residual[i] > error[i]) for i in off_surface):
-        return False
     upper = np.hypot.reduce(residual + error, axis=1)
     if not np.all(upper <= limit):
         return False
+    for i in off_surface:
+        if not np.any(residual[i] > error[i]):
+            if i != 0 or not _excludes_endpoint(curve, patch, start[0], rational, tol, bracket_status):
+                return False
     if descending:
         start_gap = np.hypot.reduce(np.maximum(0.0, residual[0] - error[0])) / (weights[0] + weight_error)
         return len(upper) > 1 and upper[1] / lower_w[1] < start_gap
     return True
+
+
+def shared_vertex(hit, curve, patch, rational):
+    """Recover an exact fixed-t corner from a rounded boundary solve.
+
+    The curve end and patch corner must agree as source controls. Require
+    an injective UV chart containing both parameters before changing them.
+    """
+    t = hit['t']
+    if t not in (0., 1.) or hit.get('certification') == 'tolerance':
+        return hit
+    u, v = hit['u'], hit['v']
+    a, b = round(u), round(v)
+    if ((u, v) == (a, b) or a not in (0, 1) or b not in (0, 1)
+            or max(abs(a - u), abs(b - v)) > np.sqrt(np.finfo(float).eps)):
+        return hit
+    end = curve[:1] if t == 0. else curve[-1:]
+    if not np.array_equal(end[0], patch[-a, -b]) and (
+        not rational or any(exact_residual_value(end, patch, (0., a, b), True))
+    ):
+        return hit
+    # Hold the already fixed curve parameter constant. A local chart
+    # suffices even where the entire patch has no injective projection.
+    net = _residual_vec_net(end, patch, rational)[0]
+    scale = _csx_residual_source_scale(end, patch, rational)
+    box = unique_root_box(net, (a, b), (.125, .125), source_scale=scale)
+    if box is None or not all(lo <= x <= hi for (lo, hi), x in zip(box, (u, v))):
+        return hit
+    return dict(hit, u=float(a), v=float(b))
 
 
 def resolve_endpoint_identity(point, curve, surface, rational):
@@ -75,7 +132,7 @@ def resolve_endpoint_identity(point, curve, surface, rational):
         point['_exact_global_parameters'] = affine_parameters(target, bounds)[1]
 
 
-def _redundant_cut_contact(contact, left, right, sources, knots, rational, tol):
+def _redundant_cut_contact(contact, left, right, sources, knots, rational, tol, status):
     records = [item['_local_parameter_payload'] for item in (contact, left, right)]
     shared = []
     cut = False
@@ -108,7 +165,7 @@ def _redundant_cut_contact(contact, left, right, sources, knots, rational, tol):
                 continue
             a, b = b, a
         curve, surface = sources[box]
-        if not _path_in_tolerance(curve, surface, a, b, rational, tol):
+        if not _path_in_tolerance(curve, surface, a, b, rational, tol, bracket_status=status):
             return False
     return True
 
@@ -145,7 +202,7 @@ def _descends_to_root(contact, root, sources, knots, surface, rational, tol):
     )
 
 
-def remove_redundant_cut_contacts(entries, curve, surface, sources, rational, tol):
+def remove_redundant_cut_contacts(entries, curve, surface, sources, rational, tol, status=None):
     roots = sorted((p for p in entries if p.get('certification') != 'tolerance'), key=lambda p: p['t'])
     if not roots or len(roots) == len(entries):
         return entries
@@ -162,7 +219,7 @@ def remove_redundant_cut_contacts(entries, curve, surface, sources, rational, to
             if (
                 0 < i < len(roots)
                 and point['t'] < times[i]
-                and _redundant_cut_contact(point, roots[i - 1], roots[i], sources, knots, rational, tol)
+                and _redundant_cut_contact(point, roots[i - 1], roots[i], sources, knots, rational, tol, status)
             ):
                 continue
             if any(
