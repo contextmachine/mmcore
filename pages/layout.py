@@ -135,6 +135,7 @@ def shell(page, body, *, viewer=False, error=False):
   </dialog>
   <main id="content">{body}</main>
   {footer(page)}
+  <script src="https://context7.com/widget.js" data-library="/contextmachine/mmcore" async></script>
 </body>
 </html>
 '''
